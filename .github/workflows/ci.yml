@@ -241,6 +241,21 @@ jobs:
         with:
           name: ui-screenshots
           path: shots
+      - name: Publish screenshots to the screenshots branch
+        if: github.event_name == 'push'
+        shell: pwsh
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan screenshots
+          git rm -rfq --cached .
+          Get-ChildItem -Force | Where-Object { $_.Name -notin '.git','shots' } | Remove-Item -Recurse -Force
+          Move-Item shots/*.png .
+          Remove-Item shots -Recurse -Force
+          "Screenshots of commit $env:GITHUB_SHA (run $env:GITHUB_RUN_ID)" | Set-Content README.md
+          git add -A
+          git commit -qm "UI screenshots for $env:GITHUB_SHA"
+          git push -f origin screenshots
 
   release:
     name: Publish GitHub release
