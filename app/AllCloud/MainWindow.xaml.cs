@@ -27,6 +27,11 @@ public partial class MainWindow : Window
         InitializeComponent();
         Instance = this;
         VersionText.Text = "Version " + Updater.CurrentText;
+        var area = SystemParameters.WorkArea;
+        Width = Math.Min(Width, area.Width * 0.92);
+        Height = Math.Min(Height, area.Height * 0.92);
+        MinWidth = Math.Min(MinWidth, Width);
+        MinHeight = Math.Min(MinHeight, Height);
         Nav.SelectedIndex = 0;
         Loaded += async (_, _) => await ConnectAsync();
         _timer.Tick += async (_, _) => await PollAsync();

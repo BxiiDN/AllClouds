@@ -125,7 +125,12 @@ func (m *Manager) Start() {
 	var wg sync.WaitGroup
 	for _, id := range ids {
 		wg.Add(1)
-		go func(id string) { defer wg.Done(); _ = m.connect(id) }(id)
+		go func(id string) {
+			defer wg.Done()
+			if m.connect(id) == nil {
+				m.probe(id) // capacity and latency right away for the dashboard
+			}
+		}(id)
 	}
 	wg.Wait()
 	m.autoMount()

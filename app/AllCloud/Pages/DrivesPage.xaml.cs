@@ -20,8 +20,11 @@ public partial class DrivesPage : UserControl
         Loaded += async (_, _) => await LoadLettersAsync();
     }
 
+    private bool _loadingLetters;
+
     private async System.Threading.Tasks.Task LoadLettersAsync()
     {
+        _loadingLetters = true;
         try
         {
             var r = await App.Engine.CallAsync("allcloud/letters");
@@ -32,10 +35,12 @@ public partial class DrivesPage : UserControl
             LetterBox.SelectedItem = pref ?? ((List<string>)LetterBox.ItemsSource).LastOrDefault();
         }
         catch { }
+        finally { _loadingLetters = false; }
     }
 
     private void OnStatus(EngineStatus s)
     {
+        if (LetterBox.ItemsSource == null && !_loadingLetters) _ = LoadLettersAsync();
         List.ItemsSource = s.Drives;
         Empty.Visibility = s.Drives.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         var key = string.Join(",", s.Accounts.Select(a => a.Id + a.Label));
