@@ -715,6 +715,19 @@ func (f *FS) storeBlock(buf []byte) (BlockRef, error) {
 	f.mu.RUnlock()
 	// another flush may be uploading identical content right now
 	f.ufMu.Lock()
+	// re-check: an identical upload may have finished since the first lookup
+	f.mu.RLock()
+	if r, ok := f.st.hash[sum]; ok {
+		if o := f.st.Objects[r.Obj]; o != nil && !o.deleting && r.Len == int64(len(buf)) {
+			f.mu.RUnlock()
+			f.ufMu.Unlock()
+			f.stats.DedupBlocks.Add(1)
+			f.stats.DedupBytes.Add(int64(len(buf)))
+			r.Valid = 0
+			return r, nil
+		}
+	}
+	f.mu.RUnlock()
 	if call, ok := f.uploading[sum]; ok {
 		f.ufMu.Unlock()
 		<-call.done
