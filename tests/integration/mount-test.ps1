@@ -1,0 +1,185 @@
+<#
+  Real WinFsp integration test of the AllCloud engine.
+
+  Two local folders stand in for two cloud accounts (the CI runner has no
+  Google/TeraBox credentials). Everything else is the production code path:
+  blockfs + WinFsp mount + rc API + safe unmount + restart recovery.
+
+  The test also audits local disk usage: file data must only appear in the
+  stand-in cloud folders, never in the engine's data directory, TEMP, or
+  anywhere else on C:. Process Monitor records the engine's file writes.
+#>
+param(
+  [Parameter(Mandatory)] [string] $Engine,
+  [Parameter(Mandatory)] [string] $Probe,
+  [Parameter(Mandatory)] [string] $Work,
+  [string] $Letter = 'X',
+  [switch] $Procmon
+)
+$ErrorActionPreference = 'Stop'
+$report = [ordered]@{ started = (Get-Date).ToString('s'); steps = @() }
+function Step($name, [scriptblock]$body) {
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  try {
+    $detail = & $body
+    $report.steps += [ordered]@{ name = $name; ok = $true; seconds = [math]::Round($sw.Elapsed.TotalSeconds, 2); detail = "$detail" }
+    Write-Host "[PASS] $name ($([math]::Round($sw.Elapsed.TotalSeconds,1))s) $detail"
+  } catch {
+    $report.steps += [ordered]@{ name = $name; ok = $false; seconds = [math]::Round($sw.Elapsed.TotalSeconds, 2); detail = "$_" }
+    Write-Host "[FAIL] $name : $_"
+    $script:failed = $true
+  }
+}
+$failed = $false
+$data = Join-Path $Work 'data'
+$c1 = Join-Path $Work 'cloud1'
+$c2 = Join-Path $Work 'cloud2'
+New-Item -ItemType Directory -Force $data, $c1, $c2 | Out-Null
+
+$config = @{
+  version = 1
+  accounts = @(
+    @{ id = 't1'; provider = 'test'; label = 'Test account 1'; added = 1 },
+    @{ id = 't2'; provider = 'test'; label = 'Test account 2'; added = 2 })
+  drives = @(@{ id = 'citest01'; name = 'AllCloud CI'; letter = $Letter; accounts = @('t1', 't2'); blockSize = 4194304; autoMount = $true; created = 1 })
+  settings = @{ mode = 'balanced' }
+}
+$config | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 (Join-Path $data 'config.json')
+
+function Start-Engine {
+  $args = @('run', '--data', $data, '--addr', '127.0.0.1:47500', '--test-store', "t1=$c1", '--test-store', "t2=$c2")
+  $p = Start-Process -FilePath $Engine -ArgumentList $args -PassThru -WindowStyle Hidden `
+       -RedirectStandardError (Join-Path $Work "engine-stderr-$(Get-Random).txt")
+  $deadline = (Get-Date).AddSeconds(120)
+  while (-not (Test-Path "$($Letter):\")) {
+    if ((Get-Date) -gt $deadline) { throw "drive $($Letter): did not appear" }
+    if ($p.HasExited) { throw "engine exited with code $($p.ExitCode)" }
+    Start-Sleep -Milliseconds 500
+  }
+  return $p
+}
+function Rc($method, $body = @{}) {
+  $info = Get-Content (Join-Path $data 'ui\rc.json') | ConvertFrom-Json
+  $pair = "$($info.user):$($info.pass)"
+  $auth = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($pair))
+  Invoke-RestMethod -Method Post -Uri ($info.url.TrimEnd('/') + '/' + $method) -Headers @{ Authorization = $auth } `
+    -ContentType 'application/json' -Body ($body | ConvertTo-Json -Depth 5)
+}
+function Wait-Gone { $d = (Get-Date).AddSeconds(300); while (Test-Path "$($Letter):\") { if ((Get-Date) -gt $d) { throw 'drive did not go away' }; Start-Sleep 1 } }
+
+$pm = $null
+if ($Procmon) {
+  $pmDir = Join-Path $Work 'procmon'
+  New-Item -ItemType Directory -Force $pmDir | Out-Null
+  Invoke-WebRequest 'https://download.sysinternals.com/files/ProcessMonitor.zip' -OutFile "$pmDir\pm.zip"
+  Expand-Archive "$pmDir\pm.zip" $pmDir -Force
+  $pm = Join-Path $pmDir 'Procmon64.exe'
+  & $pm /AcceptEula /Quiet /Minimized /BackingFile "$pmDir\trace.pml"
+  Start-Sleep 5
+}
+
+$engine = $null
+Step 'engine start + auto-mount' { $script:engine = Start-Engine; (Get-PSDrive $Letter).Root }
+Step 'rc API requires authentication' {
+  try { Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:47500/allcloud/status' -ContentType 'application/json' -Body '{}'; throw 'unauthenticated request was accepted' }
+  catch { if ("$_" -match 'unauthenticated request was accepted') { throw } ; 'HTTP 401 without credentials' }
+}
+Step 'volume reported to Windows' {
+  $v = Get-Volume -DriveLetter $Letter -ErrorAction SilentlyContinue
+  $fsName = (Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$($Letter):'").FileSystem
+  "file system=$fsName label=$($v.FileSystemLabel) size=$([math]::Round($v.Size/1GB,1))GB"
+}
+Step 'fsprobe write (random I/O, locks, mmap, exe)' {
+  & $Probe write "$($Letter):\probe" | Set-Content (Join-Path $Work 'probe-write.json')
+  if ($LASTEXITCODE -ne 0) { throw "fsprobe failed, see probe-write.json" }
+  'all probe checks passed'
+}
+Step 'compile with a Go toolchain stored on the drive' {
+  $goroot = (& go env GOROOT)
+  robocopy $goroot "$($Letter):\go" /E /MT:16 /NFL /NDL /NJH /NJS /NP | Out-Null
+  if ($LASTEXITCODE -ge 8) { throw "robocopy failed ($LASTEXITCODE)" }
+  New-Item -ItemType Directory -Force "$($Letter):\src\hello", "$($Letter):\gocache", "$($Letter):\gotmp" | Out-Null
+  Set-Content "$($Letter):\src\hello\main.go" 'package main
+import "fmt"
+func main() { fmt.Println("hello from the cloud drive") }'
+  Set-Content "$($Letter):\src\hello\go.mod" 'module hello'
+  $env:GOROOT = "$($Letter):\go"; $env:GOCACHE = "$($Letter):\gocache"; $env:GOTMPDIR = "$($Letter):\gotmp"
+  Push-Location "$($Letter):\src\hello"
+  try {
+    & "$($Letter):\go\bin\go.exe" build -o "$($Letter):\src\hello\hello.exe" .
+    if ($LASTEXITCODE -ne 0) { throw 'go build failed' }
+    $out = & "$($Letter):\src\hello\hello.exe"
+  } finally { Pop-Location; Remove-Item Env:GOROOT, Env:GOCACHE, Env:GOTMPDIR }
+  if ($out -ne 'hello from the cloud drive') { throw "unexpected output $out" }
+  $n = (Get-ChildItem -Recurse -File "$($Letter):\go").Count
+  "toolchain with $n files ran from the drive; built exe printed: $out"
+}
+Step 'live statistics via rc' {
+  $s = Rc 'allcloud/status'
+  $d = $s.drives[0]
+  $script:report.statsBeforeUnmount = $d.stats
+  "uploaded=$([math]::Round($d.stats.bytesUploaded/1MB))MiB dedupBlocks=$($d.stats.dedupBlocks) packed=$($d.stats.packedBlocks) dirty=$($d.stats.dirtyBytes)"
+}
+Step 'safe unmount (uploads pending data)' { Rc 'allcloud/drive/unmount' @{ id = 'citest01' } | Out-Null; Wait-Gone; 'unmounted' }
+if ($pm) { & $pm /Terminate; Start-Sleep 5 }
+Step 'remount' {
+  Rc 'allcloud/drive/mount' @{ id = 'citest01' } | Out-Null
+  $d = (Get-Date).AddSeconds(60); while (-not (Test-Path "$($Letter):\")) { if ((Get-Date) -gt $d) { throw 'no remount' }; Start-Sleep 1 }
+  'mounted again'
+}
+Step 'verify after remount' {
+  & $Probe verify "$($Letter):\probe" | Set-Content (Join-Path $Work 'probe-verify1.json')
+  if ($LASTEXITCODE -ne 0) { throw 'verification failed' }
+  'all hashes match'
+}
+Step 'graceful engine shutdown' {
+  Rc 'allcloud/shutdown' | Out-Null
+  if (-not $script:engine.WaitForExit(300000)) { throw 'engine did not exit' }
+  Wait-Gone
+  "exit code $($script:engine.ExitCode)"
+}
+Step 'restart engine and verify persisted data' {
+  $script:engine = Start-Engine
+  & $Probe verify "$($Letter):\probe" | Set-Content (Join-Path $Work 'probe-verify2.json')
+  if ($LASTEXITCODE -ne 0) { throw 'verification after restart failed' }
+  $out = & "$($Letter):\src\hello\hello.exe"
+  "hashes match; exe on drive still runs: $out"
+}
+Step 'final shutdown' { Rc 'allcloud/shutdown' | Out-Null; $null = $script:engine.WaitForExit(300000); Wait-Gone; 'ok' }
+
+# ---------------------------------------------------------------- disk audit
+function DirSize($p) { (Get-ChildItem -Recurse -File -Force $p -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum }
+Step 'local disk audit: engine data directory' {
+  $cloud = (DirSize $c1) + (DirSize $c2)
+  $local = DirSize $data
+  $files = Get-ChildItem -Recurse -File -Force $data | ForEach-Object { "$($_.FullName.Substring($data.Length)) $($_.Length)" }
+  $report.localFiles = $files
+  $report.cloudBytes = $cloud; $report.localBytes = $local
+  if ($local -gt 0.02 * $cloud) { throw "local data dir holds $local bytes for $cloud bytes of cloud data" }
+  "cloud stand-in holds $([math]::Round($cloud/1MB)) MiB; engine data dir (config, metadata journal, logs) $([math]::Round($local/1KB)) KiB"
+}
+if ($pm) {
+  Step 'Process Monitor: engine file writes outside allowed folders' {
+    $csv = Join-Path $Work 'procmon\trace.csv'
+    & $pm /OpenLog (Join-Path $Work 'procmon\trace.pml') /SaveAs $csv /Quiet
+    $deadline = (Get-Date).AddMinutes(15)
+    while (-not (Test-Path $csv)) { if ((Get-Date) -gt $deadline) { throw 'CSV export timed out' }; Start-Sleep 2 }
+    Start-Sleep 5
+    $allowed = @($c1, $c2, $data) | ForEach-Object { $_.ToLowerInvariant() }
+    $writes = Import-Csv $csv | Where-Object {
+      $_.'Process Name' -eq 'allcloud-engine.exe' -and
+      ($_.Operation -eq 'WriteFile' -or $_.Operation -eq 'SetEndOfFileInformationFile' -or $_.Operation -eq 'SetAllocationInformationFile')
+    }
+    $outside = $writes | Where-Object {
+      $p = $_.Path.ToLowerInvariant()
+      -not ($allowed | Where-Object { $p.StartsWith($_) }) -and -not $p.StartsWith("$($Letter.ToLower()):\")
+    }
+    $report.procmonEngineWrites = ($writes | Measure-Object).Count
+    $report.procmonOutside = @($outside | Select-Object -First 50 | ForEach-Object { "$($_.Operation) $($_.Path) $($_.Detail)" })
+    if (($outside | Measure-Object).Count -gt 0) { throw "engine wrote outside the allowed folders: $($report.procmonOutside -join '; ')" }
+    "$($report.procmonEngineWrites) write operations by the engine, all inside stand-in cloud / metadata folders"
+  }
+}
+$report.finished = (Get-Date).ToString('s')
+$report | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $Work 'report.json')
+if ($failed) { exit 1 }

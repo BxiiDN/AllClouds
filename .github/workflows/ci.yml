@@ -1,0 +1,104 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  WINFSP_TAG: v2.2
+
+jobs:
+  engine-linux:
+    name: Engine tests (Linux)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: engine
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: engine/go.mod
+          cache-dependency-path: engine/go.mod
+      - name: Resolve modules
+        run: go mod tidy
+      - name: Commit go.sum
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          if [ -n "$(git status --porcelain -- go.mod go.sum)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add go.mod go.sum
+            git commit -m "engine: record module checksums"
+            git push || echo "push skipped"
+          fi
+      - run: go vet ./...
+      - run: GOOS=windows CGO_ENABLED=0 go vet ./...
+      - name: Unit tests (race detector)
+        run: go test -race -count=1 ./internal/... ./backend/...
+
+  engine-windows:
+    name: Engine build + WinFsp integration (Windows)
+    runs-on: windows-latest
+    needs: engine-linux
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: engine/go.mod
+          cache-dependency-path: engine/go.mod
+      - name: Version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = if ($env:GITHUB_REF -like 'refs/tags/v*') { $env:GITHUB_REF_NAME.TrimStart('v') } else { "0.1.0-dev.$env:GITHUB_RUN_NUMBER" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+      - name: Unit tests
+        working-directory: engine
+        run: |
+          go mod tidy
+          go test -count=1 ./internal/blockfs/... ./internal/secret/...
+      - name: Build engine
+        working-directory: engine
+        env:
+          CGO_ENABLED: '0'
+        run: go build -trimpath -ldflags "-s -w -X main.version=${{ steps.ver.outputs.version }}" -o ../dist/allcloud-engine.exe ./cmd/allcloud-engine
+      - name: Build fsprobe
+        working-directory: tests/fsprobe
+        run: go build -o ../../dist/fsprobe.exe .
+      - name: Install WinFsp
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $asset = gh release view $env:WINFSP_TAG -R winfsp/winfsp --json assets --jq '.assets[] | select(.name | endswith(".msi")) | .name'
+          gh release download $env:WINFSP_TAG -R winfsp/winfsp -p $asset -D winfsp
+          Start-Process msiexec.exe -Wait -ArgumentList "/i `"winfsp\$asset`" /qn INSTALLLEVEL=1000"
+          Get-ChildItem "C:\Program Files (x86)\WinFsp\bin" | Select-Object -First 5
+      - name: WinFsp integration test
+        shell: pwsh
+        run: ./tests/integration/mount-test.ps1 -Engine "$PWD\dist\allcloud-engine.exe" -Probe "$PWD\dist\fsprobe.exe" -Work "$env:RUNNER_TEMP\ac" -Procmon
+      - name: Collect report
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force report | Out-Null
+          Copy-Item "$env:RUNNER_TEMP\ac\*.json" report -ErrorAction SilentlyContinue
+          Copy-Item "$env:RUNNER_TEMP\ac\engine-stderr-*.txt" report -ErrorAction SilentlyContinue
+          Copy-Item "$env:RUNNER_TEMP\ac\data\logs\*" report -ErrorAction SilentlyContinue
+          if (Test-Path report\report.json) { Get-Content report\report.json }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: integration-report
+          path: report
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine
+          path: dist/allcloud-engine.exe
