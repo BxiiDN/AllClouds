@@ -13,7 +13,7 @@ This page lists what has been tested, how, and what has **not** been tested yet.
 | Installer test | Windows runner | silent install of `AllCloud-Setup.exe`, WinFsp installed, AllCloud.exe starts with its built-in engine answering on the authenticated API (exactly one AllCloud process), silent uninstall removes the files |
 | Page self-test | Windows runner | first start with no accounts or drives: every page is opened twice while status updates arrive; the app must keep running and log no error |
 
-## Latest results (CI run 48992825102, 12 Dec 2026, Windows Server, WinFsp 2.2)
+## Latest results (CI runs 48992825102 and 49025873433, 12–13 Dec 2026, Windows Server, WinFsp 2.2)
 
 | Check | Result |
 |---|---|
@@ -34,7 +34,8 @@ This page lists what has been tested, how, and what has **not** been tested yet.
 | Engine shutdown → new engine process → hashes match, exe still runs | pass |
 | Local disk audit: engine data directory vs. data stored | 1.7 MiB (config, metadata journal, logs) for 653 MiB of file data |
 | Process Monitor: engine writes outside stand-in cloud / metadata folders | **none** (228 write operations, all allowed; NTFS `$LogFile`/`$Mft` journaling and the harness's stderr capture are excluded) |
-| Installer, built-in engine, uninstall | pass (re-run after the one-process change pending) |
+| Installer, built-in engine (one AllCloud process), uninstall | pass |
+| Page self-test, first start without accounts or drives | pass (every page opened twice, no error, app kept running) |
 
 \* Throughput with local folders as stand-in accounts measures the engine and WinFsp, not your Internet connection. With real cloud accounts the speed is bounded by bandwidth, latency and provider limits.
 
