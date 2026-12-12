@@ -83,6 +83,41 @@ public partial class DrivesPage : UserControl
         finally { CreateButton.IsEnabled = true; }
     }
 
+    private sealed record Found(string Id, string Text, bool CanAttach);
+
+    private async void Find_Click(object sender, RoutedEventArgs e)
+    {
+        FindButton.IsEnabled = false;
+        try
+        {
+            var r = await App.Engine.CallAsync("allcloud/drive/discover");
+            var list = new List<Found>();
+            foreach (var d in r?["drives"]?.AsArray() ?? new System.Text.Json.Nodes.JsonArray())
+            {
+                var id = d!["id"]!.GetValue<string>();
+                var bs = d["blockSize"]?.GetValue<long>() ?? 0;
+                var err = d["error"]?.GetValue<string>();
+                var n = d["accounts"]?.AsArray().Count ?? 0;
+                list.Add(new Found(id, err == null ? $"Drive {id} · {n} account(s) · {bs / (1024 * 1024)} MiB blocks" : $"Drive {id} · cannot be read: {err}", err == null));
+            }
+            FoundList.ItemsSource = list;
+            if (list.Count == 0) MainWindow.ShowError("No other AllCloud drives were found in your accounts.");
+        }
+        catch (Exception ex) { MainWindow.ShowError(ex.Message); }
+        finally { FindButton.IsEnabled = true; }
+    }
+
+    private async void Attach_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as Button)?.Tag is not string id) return;
+        if (LetterBox.SelectedItem is not string letter) { MainWindow.ShowError("Choose a free drive letter above."); return; }
+        if (await MainWindow.RunAsync(() => App.Engine.CallAsync("allcloud/drive/attach", new { id, name = NameBox.Text.Trim(), letter = letter.TrimEnd(':') })))
+        {
+            FoundList.ItemsSource = null;
+            await LoadLettersAsync();
+        }
+    }
+
     private static DriveStatus? D(object sender) => (sender as Button)?.Tag as DriveStatus;
 
     private async void Mount_Click(object sender, RoutedEventArgs e)

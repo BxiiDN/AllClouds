@@ -23,9 +23,11 @@ function Step($name, [scriptblock]$body) {
   try {
     $detail = & $body
     $report.steps += [ordered]@{ name = $name; ok = $true; seconds = [math]::Round($sw.Elapsed.TotalSeconds, 2); detail = "$detail" }
+    Add-Content (Join-Path $Work 'progress.log') "PASS $name $detail"
     Write-Host "[PASS] $name ($([math]::Round($sw.Elapsed.TotalSeconds,1))s) $detail"
   } catch {
     $report.steps += [ordered]@{ name = $name; ok = $false; seconds = [math]::Round($sw.Elapsed.TotalSeconds, 2); detail = "$_" }
+    Add-Content (Join-Path $Work 'progress.log') "FAIL $name $_"
     Write-Host "[FAIL] $name : $_"
     $script:failed = $true
   }
@@ -65,6 +67,12 @@ function Rc($method, $body = @{}) {
   Invoke-RestMethod -Method Post -Uri ($info.url.TrimEnd('/') + '/' + $method) -Headers @{ Authorization = $auth } `
     -ContentType 'application/json' -Body ($body | ConvertTo-Json -Depth 5)
 }
+function Run-Probe($mode, $out) {
+  $p = Start-Process -FilePath $Probe -ArgumentList @($mode, "$($Letter):\probe") -PassThru -NoNewWindow `
+       -RedirectStandardOutput (Join-Path $Work $out) -RedirectStandardError (Join-Path $Work "$out.stderr.txt")
+  if (-not $p.WaitForExit(900000)) { $p.Kill(); throw "fsprobe $mode timed out; see $out.stderr.txt" }
+  if ($p.ExitCode -ne 0) { throw "fsprobe $mode failed: $((Get-Content (Join-Path $Work "$out.stderr.txt") | Select-String FAIL) -join '; ')" }
+}
 function Wait-Gone { $d = (Get-Date).AddSeconds(300); while (Test-Path "$($Letter):\") { if ((Get-Date) -gt $d) { throw 'drive did not go away' }; Start-Sleep 1 } }
 
 $pm = $null
@@ -93,9 +101,25 @@ Step 'volume reported to Windows' {
   "file system=$fsName label=$($v.FileSystemLabel) size=$([math]::Round($v.Size/1GB,1))GB"
 }
 Step 'fsprobe write (random I/O, locks, mmap, exe)' {
-  & $Probe write "$($Letter):\probe" | Set-Content (Join-Path $Work 'probe-write.json')
-  if ($LASTEXITCODE -ne 0) { throw "fsprobe failed, see probe-write.json" }
+  Run-Probe write 'probe-write.json'
   'all probe checks passed'
+}
+Step 'live statistics via rc' {
+  $s = Rc 'allcloud/status'
+  $d = $s.drives[0]
+  $script:report.statsBeforeUnmount = $d.stats
+  "uploaded=$([math]::Round($d.stats.bytesUploaded/1MB))MiB dedupBlocks=$($d.stats.dedupBlocks) packed=$($d.stats.packedBlocks) dirty=$($d.stats.dirtyBytes)"
+}
+Step 'safe unmount (uploads pending data)' { Rc 'allcloud/drive/unmount' @{ id = 'citest01' } | Out-Null; Wait-Gone; 'unmounted' }
+if ($pm) { & $pm /Terminate; Start-Sleep 5 }
+Step 'remount' {
+  Rc 'allcloud/drive/mount' @{ id = 'citest01' } | Out-Null
+  $d = (Get-Date).AddSeconds(60); while (-not (Test-Path "$($Letter):\")) { if ((Get-Date) -gt $d) { throw 'no remount' }; Start-Sleep 1 }
+  'mounted again'
+}
+Step 'verify after remount' {
+  Run-Probe verify 'probe-verify1.json'
+  'all hashes match'
 }
 Step 'compile with a Go toolchain stored on the drive' {
   $goroot = (& go env GOROOT)
@@ -117,24 +141,6 @@ func main() { fmt.Println("hello from the cloud drive") }'
   $n = (Get-ChildItem -Recurse -File "$($Letter):\go").Count
   "toolchain with $n files ran from the drive; built exe printed: $out"
 }
-Step 'live statistics via rc' {
-  $s = Rc 'allcloud/status'
-  $d = $s.drives[0]
-  $script:report.statsBeforeUnmount = $d.stats
-  "uploaded=$([math]::Round($d.stats.bytesUploaded/1MB))MiB dedupBlocks=$($d.stats.dedupBlocks) packed=$($d.stats.packedBlocks) dirty=$($d.stats.dirtyBytes)"
-}
-Step 'safe unmount (uploads pending data)' { Rc 'allcloud/drive/unmount' @{ id = 'citest01' } | Out-Null; Wait-Gone; 'unmounted' }
-if ($pm) { & $pm /Terminate; Start-Sleep 5 }
-Step 'remount' {
-  Rc 'allcloud/drive/mount' @{ id = 'citest01' } | Out-Null
-  $d = (Get-Date).AddSeconds(60); while (-not (Test-Path "$($Letter):\")) { if ((Get-Date) -gt $d) { throw 'no remount' }; Start-Sleep 1 }
-  'mounted again'
-}
-Step 'verify after remount' {
-  & $Probe verify "$($Letter):\probe" | Set-Content (Join-Path $Work 'probe-verify1.json')
-  if ($LASTEXITCODE -ne 0) { throw 'verification failed' }
-  'all hashes match'
-}
 Step 'graceful engine shutdown' {
   Rc 'allcloud/shutdown' | Out-Null
   if (-not $script:proc.WaitForExit(300000)) { throw 'engine did not exit' }
@@ -143,8 +149,7 @@ Step 'graceful engine shutdown' {
 }
 Step 'restart engine and verify persisted data' {
   $script:proc = Start-Engine
-  & $Probe verify "$($Letter):\probe" | Set-Content (Join-Path $Work 'probe-verify2.json')
-  if ($LASTEXITCODE -ne 0) { throw 'verification after restart failed' }
+  Run-Probe verify 'probe-verify2.json'
   $out = & "$($Letter):\src\hello\hello.exe"
   "hashes match; exe on drive still runs: $out"
 }

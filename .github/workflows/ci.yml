@@ -84,6 +84,7 @@ jobs:
           Start-Process msiexec.exe -Wait -ArgumentList "/i `"winfsp\$asset`" /qn INSTALLLEVEL=1000"
           Get-ChildItem "C:\Program Files (x86)\WinFsp\bin" | Select-Object -First 5
       - name: WinFsp integration test
+        timeout-minutes: 45
         shell: pwsh
         run: ./tests/integration/mount-test.ps1 -Engine "$PWD\dist\allcloud-engine.exe" -Probe "$PWD\dist\fsprobe.exe" -Work "$env:RUNNER_TEMP\ac" -Procmon
       - name: Collect report
@@ -91,10 +92,12 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force report | Out-Null
-          Copy-Item "$env:RUNNER_TEMP\ac\*.json" report -ErrorAction SilentlyContinue
+          Copy-Item "$env:RUNNER_TEMP\ac\*.json", "$env:RUNNER_TEMP\ac\*.txt", "$env:RUNNER_TEMP\ac\progress.log" report -ErrorAction SilentlyContinue
           Copy-Item "$env:RUNNER_TEMP\ac\engine-stderr-*.txt" report -ErrorAction SilentlyContinue
           Copy-Item "$env:RUNNER_TEMP\ac\data\logs\*" report -ErrorAction SilentlyContinue
           if (Test-Path report\report.json) { Get-Content report\report.json }
+          Get-ChildItem report\*.stderr.txt | ForEach-Object { "== $($_.Name)"; Get-Content $_ }
+          if (Test-Path report\engine.log) { "== engine.log (tail)"; Get-Content report\engine.log -Tail 80 }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

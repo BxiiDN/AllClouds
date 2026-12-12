@@ -397,6 +397,98 @@ func (m *Manager) CreateDrive(name, letter string, accounts []string, blockSize 
 	return d, nil
 }
 
+// FoundDrive is a drive found in the cloud that is not configured here.
+type FoundDrive struct {
+	ID        string   `json:"id"`
+	Accounts  []string `json:"accounts"`
+	BlockSize int64    `json:"blockSize"`
+	Error     string   `json:"error,omitempty"`
+}
+
+// Discover lists drives whose data exists in the connected accounts but
+// which are not configured on this PC.
+func (m *Manager) Discover(ctx context.Context) []FoundDrive {
+	m.mu.Lock()
+	known := map[string]bool{}
+	for id := range m.drives {
+		known[id] = true
+	}
+	stores := map[string]*rstore.Store{}
+	for id, a := range m.accounts {
+		if a.store != nil {
+			stores[id] = a.store
+		}
+	}
+	m.mu.Unlock()
+	found := map[string][]string{}
+	for aid, s := range stores {
+		ids, err := s.DriveIDs(ctx)
+		if err != nil {
+			continue
+		}
+		for _, id := range ids {
+			if !known[id] {
+				found[id] = append(found[id], aid)
+			}
+		}
+	}
+	var out []FoundDrive
+	for id, accts := range found {
+		sort.Strings(accts)
+		fd := FoundDrive{ID: id, Accounts: accts}
+		var ss []blockfs.Store
+		for _, a := range accts {
+			ss = append(ss, stores[a])
+		}
+		l, err := blockfs.ProbeLayout(ctx, blockfs.NewPool(ss...), id)
+		if err != nil {
+			fd.Error = redact(err.Error())
+		} else {
+			fd.BlockSize = l.BlockSize
+		}
+		out = append(out, fd)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+// AttachDrive registers an existing cloud drive found by Discover.
+func (m *Manager) AttachDrive(id, name, letter string, accounts []string) (DriveConfig, error) {
+	for _, f := range m.Discover(m.ctx) {
+		if f.ID != id {
+			continue
+		}
+		if f.BlockSize == 0 {
+			return DriveConfig{}, fmt.Errorf("drive %s cannot be read: %s", id, f.Error)
+		}
+		if len(accounts) == 0 {
+			accounts = f.Accounts
+		}
+		d, err := m.CreateDrive(name, letter, accounts, f.BlockSize, true)
+		if err != nil {
+			return d, err
+		}
+		// re-key the new config entry to the existing drive id
+		m.cfg.mu.Lock()
+		for i := range m.cfg.Drives {
+			if m.cfg.Drives[i].ID == d.ID {
+				m.cfg.Drives[i].ID = id
+			}
+		}
+		err = m.cfg.save()
+		m.cfg.mu.Unlock()
+		m.mu.Lock()
+		rt := m.drives[d.ID]
+		delete(m.drives, d.ID)
+		d.ID = id
+		rt.cfg.ID = id
+		m.drives[id] = rt
+		m.mu.Unlock()
+		return d, err
+	}
+	return DriveConfig{}, fmt.Errorf("drive %s was not found in the connected accounts", id)
+}
+
 // UpdateDrive changes name, letter or auto-mount of an unmounted drive.
 func (m *Manager) UpdateDrive(id, name, letter string, autoMount bool) error {
 	m.mu.Lock()

@@ -209,3 +209,21 @@ func (s *Store) Warm(ctx context.Context, driveID string) (int, error) {
 	l, err := s.List(ctx, fmt.Sprintf("allcloud/%s/o/", driveID))
 	return len(l), err
 }
+
+// DriveIDs lists the AllCloud drive folders present in the account.
+func (s *Store) DriveIDs(ctx context.Context) ([]string, error) {
+	entries, err := s.f.List(ctx, "allcloud")
+	if errors.Is(err, fs.ErrorDirNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, e := range entries {
+		if d, ok := e.(fs.Directory); ok {
+			ids = append(ids, path.Base(d.Remote()))
+		}
+	}
+	return ids, nil
+}

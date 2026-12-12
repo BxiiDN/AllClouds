@@ -668,3 +668,18 @@ func (f *FS) TraceInfo() map[string]int {
 	}
 	return out
 }
+
+// ProbeLayout reads the newest metadata snapshot of a drive stored in the
+// pool and returns its layout, so an existing drive can be attached again
+// (for example after reinstalling Windows or on another PC).
+func ProbeLayout(ctx context.Context, pool *Pool, driveID string) (Layout, error) {
+	f := &FS{layout: Layout{DriveID: driveID}, pool: pool, logf: func(string, ...any) {}}
+	st, err := f.recoverFromCloud(ctx)
+	if err != nil {
+		return Layout{}, err
+	}
+	if st == nil {
+		return Layout{}, fmt.Errorf("no metadata for drive %s in these accounts", driveID)
+	}
+	return st.Layout, nil
+}

@@ -108,6 +108,25 @@ func RegisterRC(m *Manager, shutdown func()) {
 		}
 		return toParams(d)
 	})
+	add("allcloud/drive/discover", "Drives stored in the connected accounts that are not attached on this PC.", func(ctx context.Context, in rc.Params) (rc.Params, error) {
+		return toParams(map[string]any{"drives": m.Discover(ctx)})
+	})
+	add("allcloud/drive/attach", "Attach an existing cloud drive (from discover).", func(ctx context.Context, in rc.Params) (rc.Params, error) {
+		id, err := in.GetString("id")
+		if err != nil {
+			return nil, err
+		}
+		var accounts []string
+		_ = in.GetStruct("accounts", &accounts)
+		d, err := m.AttachDrive(id, optString(in, "name"), optString(in, "letter"), accounts)
+		if err != nil {
+			return nil, err
+		}
+		if err := m.Mount(d.ID); err != nil {
+			return nil, err
+		}
+		return toParams(d)
+	})
 	add("allcloud/drive/update", "Rename a drive, change its letter or auto-mount.", func(ctx context.Context, in rc.Params) (rc.Params, error) {
 		id, err := in.GetString("id")
 		if err != nil {

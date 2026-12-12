@@ -56,6 +56,28 @@
             </StackPanel>
         </Border>
 
+        <Border Style="{StaticResource Card}">
+            <StackPanel>
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" x:Name="FindButton" Content="Search accounts" Click="Find_Click" />
+                    <StackPanel>
+                        <TextBlock Text="Use an existing drive" FontWeight="SemiBold" FontSize="15" />
+                        <TextBlock Style="{StaticResource Caption}" Text="Attach a drive created earlier on this or another PC. Its metadata is restored from the copy stored in the cloud." />
+                    </StackPanel>
+                </DockPanel>
+                <ItemsControl x:Name="FoundList" Margin="0,8,0,0">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <DockPanel Margin="0,6,0,0">
+                                <Button DockPanel.Dock="Right" Content="Attach" Tag="{Binding Id}" Click="Attach_Click" IsEnabled="{Binding CanAttach}" />
+                                <TextBlock VerticalAlignment="Center" Text="{Binding Text}" TextWrapping="Wrap" />
+                            </DockPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </Border>
+
         <TextBlock Text="Your drives" Style="{StaticResource SectionTitle}" />
         <TextBlock x:Name="Empty" Style="{StaticResource Caption}" Text="No drives yet." Visibility="Collapsed" />
         <ItemsControl x:Name="List">
