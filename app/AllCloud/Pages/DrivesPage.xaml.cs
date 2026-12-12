@@ -43,7 +43,7 @@ public partial class DrivesPage : UserControl
         if (LetterBox.ItemsSource == null && !_loadingLetters) _ = LoadLettersAsync();
         List.ItemsSource = s.Drives;
         Empty.Visibility = s.Drives.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        var key = string.Join(",", s.Accounts.Select(a => a.Id + a.Label));
+        var key = string.Join(",", s.Accounts.Select(a => a.Id + a.Label + (a.Total > 0)));
         if (key != _accountsKey)
         {
             _accountsKey = key;

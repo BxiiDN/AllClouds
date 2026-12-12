@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Text.Json.Serialization;
 
@@ -43,6 +44,8 @@ public sealed class DriveStats
     [JsonPropertyName("cacheMisses")] public long CacheMisses { get; set; }
     [JsonPropertyName("dirtyBytes")] public long DirtyBytes { get; set; }
     [JsonPropertyName("files")] public long Files { get; set; }
+    [JsonPropertyName("storedBytes")] public long StoredBytes { get; set; }
+    [JsonPropertyName("logicalBytes")] public long LogicalBytes { get; set; }
 }
 
 public sealed class AccountStatus
@@ -93,6 +96,20 @@ public sealed class DriveStatus
         _ => Status
     };
     public string Details => $"{Accounts.Count} account(s) · {BlockSize / (1024 * 1024)} MiB blocks" + (AutoMount ? " · mounts at startup" : "");
+
+    /// <summary>Separates AllCloud's own data from other files that already fill the accounts.</summary>
+    public string SpaceBreakdown
+    {
+        get
+        {
+            if (Total <= 0) return "";
+            long mine = Stats?.StoredBytes ?? 0;
+            long other = Math.Max(0, Used - mine);
+            var s = $"Files on this drive: {Format.Bytes(Stats?.LogicalBytes ?? 0)} (stored in the cloud: {Format.Bytes(mine)})";
+            if (other > 0) s += $" · other files already in these accounts: {Format.Bytes(other)}";
+            return s;
+        }
+    }
 }
 
 public sealed class EngineStatus

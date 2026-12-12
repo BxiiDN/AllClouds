@@ -72,6 +72,8 @@ type StatsSnapshot struct {
 	DirtyBytes      int64              `json:"dirtyBytes"`
 	Files           int                `json:"files"`
 	Objects         int                `json:"objects"`
+	StoredBytes     int64              `json:"storedBytes"`  // bytes of AllCloud objects in the accounts
+	LogicalBytes    int64              `json:"logicalBytes"` // total size of the files on the drive
 	LatencyMs       map[string]float64 `json:"latencyMs"`
 }
 
@@ -96,6 +98,14 @@ func (f *FS) Stats() StatsSnapshot {
 	f.mu.RLock()
 	out.Files = len(f.st.Nodes)
 	out.Objects = len(f.st.Objects)
+	for _, o := range f.st.Objects {
+		out.StoredBytes += o.Size
+	}
+	for _, n := range f.st.Nodes {
+		if !n.IsDir() && !n.IsLink() {
+			out.LogicalBytes += n.Size
+		}
+	}
 	f.mu.RUnlock()
 	return out
 }

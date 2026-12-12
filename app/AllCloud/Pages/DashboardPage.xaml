@@ -72,6 +72,7 @@
                             <StackPanel>
                                 <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="15" />
                                 <TextBlock Text="{Binding StatusText}" Style="{StaticResource Caption}" Margin="0,2,0,0" />
+                                <TextBlock Text="{Binding SpaceBreakdown}" Style="{StaticResource Caption}" Margin="0,2,0,0" />
                             </StackPanel>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                 <ProgressBar Height="4" Maximum="100" Value="{Binding UsagePercent, Mode=OneWay}" />
