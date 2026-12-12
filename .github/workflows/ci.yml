@@ -46,7 +46,7 @@ jobs:
         run: go test -race -count=1 ./internal/... ./backend/...
 
   engine-windows:
-    name: Engine build + WinFsp integration (Windows)
+    name: Engine build (Windows)
     runs-on: windows-latest
     needs: engine-linux
     steps:
@@ -74,6 +74,28 @@ jobs:
       - name: Build fsprobe
         working-directory: tests/fsprobe
         run: go build -o ../../dist/fsprobe.exe .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine
+          path: |
+            dist/allcloud-engine.exe
+            dist/fsprobe.exe
+
+  integration:
+    name: WinFsp integration test (Windows)
+    runs-on: windows-latest
+    needs: engine-windows
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: engine/go.mod
+          cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: engine
+          path: dist
       - name: Install WinFsp
         shell: pwsh
         env:
@@ -84,7 +106,7 @@ jobs:
           Start-Process msiexec.exe -Wait -ArgumentList "/i `"winfsp\$asset`" /qn INSTALLLEVEL=1000"
           Get-ChildItem "C:\Program Files (x86)\WinFsp\bin" | Select-Object -First 5
       - name: WinFsp integration test
-        timeout-minutes: 45
+        timeout-minutes: 50
         shell: pwsh
         run: ./tests/integration/mount-test.ps1 -Engine "$PWD\dist\allcloud-engine.exe" -Probe "$PWD\dist\fsprobe.exe" -Work "$env:RUNNER_TEMP\ac" -Procmon
       - name: Collect report
@@ -93,20 +115,15 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force report | Out-Null
           Copy-Item "$env:RUNNER_TEMP\ac\*.json", "$env:RUNNER_TEMP\ac\*.txt", "$env:RUNNER_TEMP\ac\progress.log" report -ErrorAction SilentlyContinue
-          Copy-Item "$env:RUNNER_TEMP\ac\engine-stderr-*.txt" report -ErrorAction SilentlyContinue
           Copy-Item "$env:RUNNER_TEMP\ac\data\logs\*" report -ErrorAction SilentlyContinue
           if (Test-Path report\report.json) { Get-Content report\report.json }
-          Get-ChildItem report\*.stderr.txt | ForEach-Object { "== $($_.Name)"; Get-Content $_ }
+          Get-ChildItem report\*.stderr.txt, report\stacks-*.txt -ErrorAction SilentlyContinue | ForEach-Object { "== $($_.Name)"; Get-Content $_ | Select-Object -First 400 }
           if (Test-Path report\engine.log) { "== engine.log (tail)"; Get-Content report\engine.log -Tail 80 }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: integration-report
           path: report
-      - uses: actions/upload-artifact@v4
-        with:
-          name: engine
-          path: dist/allcloud-engine.exe
 
   app-windows:
     name: App, installer and portable package
@@ -187,11 +204,22 @@ jobs:
             dist/AllCloud-Setup.exe
             dist/AllCloud-Portable.zip
             dist/SHA256SUMS.txt
+
+  release:
+    name: Publish GitHub release
+    runs-on: ubuntu-latest
+    needs: [app-windows, integration]
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: AllCloud-*
+          path: dist
+          merge-multiple: true
       - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $notes = "See CHANGELOG.md and docs/TEST-RESULTS.md."
-          gh release create $env:GITHUB_REF_NAME dist/AllCloud-Setup.exe dist/AllCloud-Portable.zip dist/SHA256SUMS.txt --title "AllCloud $env:GITHUB_REF_NAME" --notes $notes
+          gh release create "$GITHUB_REF_NAME" dist/AllCloud-Setup.exe dist/AllCloud-Portable.zip dist/SHA256SUMS.txt \
+            --title "AllCloud $GITHUB_REF_NAME" --notes-file docs/RELEASE-NOTES.md --prerelease

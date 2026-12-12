@@ -83,7 +83,7 @@ public partial class DrivesPage : UserControl
         finally { CreateButton.IsEnabled = true; }
     }
 
-    private sealed record Found(string Id, string Text, bool CanAttach);
+    public sealed record Found(string Id, string Text, bool CanAttach);
 
     private async void Find_Click(object sender, RoutedEventArgs e)
     {

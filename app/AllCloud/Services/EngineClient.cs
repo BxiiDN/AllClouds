@@ -49,7 +49,8 @@ public sealed class EngineClient : IDisposable
         }
         // portable mode: run the engine as a child process of the app
         if (!File.Exists(EnginePath)) throw new FileNotFoundException("allcloud-engine.exe is missing next to AllCloud.exe");
-        File.Delete(Path.Combine(UserDataDir, "ui", "rc.json"));
+        var stale = Path.Combine(UserDataDir, "ui", "rc.json");
+        if (File.Exists(stale)) File.Delete(stale);
         var psi = new ProcessStartInfo(EnginePath, $"run --data \"{UserDataDir}\"")
         {
             CreateNoWindow = true,
