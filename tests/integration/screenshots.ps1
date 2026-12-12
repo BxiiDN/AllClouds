@@ -41,6 +41,5 @@ foreach ($theme in 'Light', 'Dark') {
     Start-Sleep 1
   }
 }
-Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:0/' -ErrorAction SilentlyContinue | Out-Null
 Stop-Process -Id $engine.Id -Force
 Get-ChildItem $Out
