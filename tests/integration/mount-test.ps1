@@ -187,7 +187,15 @@ if ($pm) {
     & $pm /OpenLog (Join-Path $Work 'procmon\trace.pml') /SaveAs $csv /Quiet
     $deadline = (Get-Date).AddMinutes(15)
     while (-not (Test-Path $csv)) { if ((Get-Date) -gt $deadline) { throw 'CSV export timed out' }; Start-Sleep 2 }
-    Start-Sleep 5
+    # wait until Process Monitor has finished writing the export
+    while (Get-Process -Name 'Procmon*' -ErrorAction SilentlyContinue) {
+      if ((Get-Date) -gt $deadline) { throw 'Process Monitor did not finish the export' }; Start-Sleep 2
+    }
+    $readable = $false
+    while (-not $readable) {
+      try { [IO.File]::Open($csv, 'Open', 'Read', 'None').Dispose(); $readable = $true }
+      catch { if ((Get-Date) -gt $deadline) { throw }; Start-Sleep 2 }
+    }
     $allowed = @($c1, $c2, $data) | ForEach-Object { $_.ToLowerInvariant() }
     $writes = Import-Csv $csv | Where-Object {
       $_.'Process Name' -eq 'allcloud-engine.exe' -and
