@@ -10,7 +10,8 @@ This page lists what has been tested, how, and what has **not** been tested yet.
 | `tests/integration/mount-test.ps1` | Windows Server runner, real WinFsp 2.2 driver | production engine binary, mounted as `X:`; two local folders stand in for two cloud accounts (CI has no Google/TeraBox credentials) |
 | `fsprobe` (part of the integration test) | same | real Win32 I/O: sequential and random I/O, 2 000 small files, 16 concurrent readers, rename/move/copy/delete, case-insensitive names, byte-range locks (`LockFileEx`), share modes, memory-mapped file, running an `.exe` from the drive, free space |
 | Process Monitor audit | same | Sysinternals Process Monitor records every write of `allcloud-engine.exe` while the probe runs and during safe unmount |
-| Installer test | Windows runner | silent install of `AllCloud-Setup.exe`, WinFsp installed, service running and answering on its authenticated API, silent uninstall removes the service |
+| Installer test | Windows runner | silent install of `AllCloud-Setup.exe`, WinFsp installed, AllCloud.exe starts with its built-in engine answering on the authenticated API (exactly one AllCloud process), silent uninstall removes the files |
+| Page self-test | Windows runner | first start with no accounts or drives: every page is opened twice while status updates arrive; the app must keep running and log no error |
 
 ## Latest results (CI run 48992825102, 12 Dec 2026, Windows Server, WinFsp 2.2)
 
@@ -33,7 +34,7 @@ This page lists what has been tested, how, and what has **not** been tested yet.
 | Engine shutdown → new engine process → hashes match, exe still runs | pass |
 | Local disk audit: engine data directory vs. data stored | 1.7 MiB (config, metadata journal, logs) for 653 MiB of file data |
 | Process Monitor: engine writes outside stand-in cloud / metadata folders | **none** (228 write operations, all allowed; NTFS `$LogFile`/`$Mft` journaling and the harness's stderr capture are excluded) |
-| Installer, service, uninstall | pass |
+| Installer, built-in engine, uninstall | pass (re-run after the one-process change pending) |
 
 \* Throughput with local folders as stand-in accounts measures the engine and WinFsp, not your Internet connection. With real cloud accounts the speed is bounded by bandwidth, latency and provider limits.
 

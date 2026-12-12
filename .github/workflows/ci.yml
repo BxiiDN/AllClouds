@@ -72,7 +72,28 @@ jobs:
         run: |
           go mod tidy
           go test -count=1 ./internal/blockfs/... ./internal/secret/...
-      - name: Build engine
+      - name: Install WinFsp (headers for the engine DLL)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $asset = gh release view $env:WINFSP_TAG -R winfsp/winfsp --json assets --jq '.assets[] | select(.name | endswith(".msi")) | .name'
+          gh release download $env:WINFSP_TAG -R winfsp/winfsp -p $asset -D winfsp
+          Start-Process msiexec.exe -Wait -ArgumentList "/i `"winfsp\$asset`" /qn INSTALLLEVEL=1000"
+          if (-not (Test-Path "C:\Program Files (x86)\WinFsp\inc\fuse\fuse.h")) { throw 'WinFsp FUSE headers missing' }
+          if (-not (Get-Command gcc -ErrorAction SilentlyContinue)) { choco install mingw -y --no-progress | Out-Null }
+          gcc --version | Select-Object -First 1
+      - name: Build engine DLL (loaded by AllCloud.exe)
+        working-directory: engine
+        shell: pwsh
+        env:
+          CGO_ENABLED: '1'
+        run: |
+          $env:CGO_CFLAGS = '-IC:/PROGRA~2/WinFsp/inc/fuse'
+          go build -trimpath -buildmode=c-shared -ldflags "-s -w -X main.version=${{ steps.ver.outputs.version }}" -o ../dist/allcloud_engine.dll ./cmd/allcloud-dll
+          if ($LASTEXITCODE -ne 0) { throw 'DLL build failed' }
+          Get-Item ../dist/allcloud_engine.dll | Format-Table Name, Length
+      - name: Build headless engine (integration tests only)
         working-directory: engine
         env:
           CGO_ENABLED: '0'
@@ -84,6 +105,7 @@ jobs:
         with:
           name: engine
           path: |
+            dist/allcloud_engine.dll
             dist/allcloud-engine.exe
             dist/fsprobe.exe
 
@@ -153,19 +175,19 @@ jobs:
         with:
           name: engine
           path: dist/engine
-      - name: Build app
-        run: dotnet publish app/AllCloud/AllCloud.csproj -c Release -r win-x64 --self-contained true -p:Version=${{ steps.ver.outputs.numeric }} -p:InformationalVersion=${{ steps.ver.outputs.version }} -o dist/app
-      - name: Add engine and notices
+      - name: Build app (single file, engine inside)
         shell: pwsh
         run: |
-          Copy-Item dist/engine/allcloud-engine.exe dist/app/
+          dotnet publish app/AllCloud/AllCloud.csproj -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:IncludeAllContentForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true -p:DebugType=none `
+            -p:Version=${{ steps.ver.outputs.numeric }} -p:InformationalVersion=${{ steps.ver.outputs.version }} -o dist/app
+          if ($LASTEXITCODE -ne 0) { throw 'publish failed' }
           Copy-Item LICENSE, THIRD_PARTY_NOTICES.md dist/app/
-      - name: Smoke test packaged engine
-        shell: pwsh
-        run: |
-          $v = & dist/app/allcloud-engine.exe version
-          if ($v -ne '${{ steps.ver.outputs.version }}') { throw "engine version '$v'" }
-          "engine $v"
+          Get-ChildItem dist/app | Format-Table Name, Length
+          $exe = @(Get-ChildItem dist/app -Filter *.exe)
+          if ($exe.Count -ne 1 -or $exe[0].Name -ne 'AllCloud.exe') { throw "expected a single AllCloud.exe, found: $($exe.Name -join ', ')" }
+          if (Get-ChildItem dist/app -Filter *.dll) { throw 'DLLs were not bundled into AllCloud.exe' }
       - name: Download WinFsp installer
         shell: pwsh
         env:
@@ -189,26 +211,27 @@ jobs:
           $lines | Set-Content -Encoding ascii dist/SHA256SUMS.txt
           Get-Content dist/SHA256SUMS.txt
           Get-ChildItem dist | Format-Table Name, Length
-      - name: Installer test (silent install, service, uninstall)
+      - name: Installer test (silent install, app with built-in engine, uninstall)
         shell: pwsh
         run: |
           # WaitForExit on the setup process only: -Wait would also wait for AllCloud.exe started by setup
           $p = Start-Process dist/AllCloud-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/LOG=install.log' -PassThru
           if (-not $p.WaitForExit(600000)) { throw 'setup did not finish' }
           if ($p.ExitCode -ne 0) { Get-Content install.log -Tail 40; throw "setup exit code $($p.ExitCode)" }
-          Get-Process AllCloud -ErrorAction SilentlyContinue | Stop-Process -Force
-          $svc = Get-Service AllCloudEngine
-          $deadline = (Get-Date).AddSeconds(60)
-          while (-not (Test-Path "$env:ProgramData\AllCloud\ui\rc.json")) { if ((Get-Date) -gt $deadline) { throw 'service did not publish its API' }; Start-Sleep 1 }
-          $info = Get-Content "$env:ProgramData\AllCloud\ui\rc.json" | ConvertFrom-Json
-          $auth = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("$($info.user):$($info.pass)"))
-          $st = Invoke-RestMethod -Method Post -Uri ($info.url.TrimEnd("/") + "/allcloud/status") -Headers @{Authorization=$auth} -ContentType 'application/json' -Body '{}'
-          "service: $($svc.Status), engine version $($st.version), WinFsp: $(Test-Path 'C:\Program Files (x86)\WinFsp\bin\winfsp-x64.dll')"
+          $info = "$env:LOCALAPPDATA\AllCloud\ui\rc.json"
+          $deadline = (Get-Date).AddSeconds(90)
+          while (-not (Test-Path $info)) { if ((Get-Date) -gt $deadline) { throw 'AllCloud.exe did not start its engine' }; Start-Sleep 1 }
+          $i = Get-Content $info | ConvertFrom-Json
+          $auth = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("$($i.user):$($i.pass)"))
+          $st = Invoke-RestMethod -Method Post -Uri ($i.url.TrimEnd("/") + "/allcloud/status") -Headers @{Authorization=$auth} -ContentType 'application/json' -Body '{}'
+          $procs = @(Get-Process | Where-Object { $_.ProcessName -like 'allcloud*' } | ForEach-Object ProcessName)
+          "engine $($st.version) answering from inside: $($procs -join ', '); WinFsp: $(Test-Path 'C:\Program Files (x86)\WinFsp\bin\winfsp-x64.dll')"
+          if ($procs.Count -ne 1) { throw "expected exactly one AllCloud process, found $($procs -join ', ')" }
           Get-Process AllCloud -ErrorAction SilentlyContinue | Stop-Process -Force
           $u = Start-Process "C:\Program Files\AllCloud\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES' -PassThru
           $null = $u.WaitForExit(300000)
           Start-Sleep 10
-          if (Get-Service AllCloudEngine -ErrorAction SilentlyContinue) { throw 'service still registered after uninstall' }
+          if (Test-Path "C:\Program Files\AllCloud\AllCloud.exe") { throw 'files left after uninstall' }
           "uninstall exit code $($u.ExitCode)"
       - uses: actions/upload-artifact@v4
         with:
@@ -242,6 +265,7 @@ jobs:
         shell: pwsh
         run: |
           Expand-Archive dist/AllCloud-Portable.zip app
+          Get-ChildItem app | Format-Table Name, Length
           ./tests/integration/screenshots.ps1 -AppDir "$PWD\app" -Out "$PWD\shots"
       - uses: actions/upload-artifact@v4
         if: always()

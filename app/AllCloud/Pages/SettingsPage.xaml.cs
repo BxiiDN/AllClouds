@@ -24,7 +24,7 @@ public partial class SettingsPage : UserControl
         UpdateBox.IsChecked = s.AutoUpdate;
         ClientIdBox.Text = s.GoogleClientId ?? "";
         MainWindow.StatusUpdated += st =>
-            AboutText.Text = $"AllCloud {Updater.CurrentText} · engine {st.Version} · " + (App.Engine.ServiceMode ? "running as Windows service" : "portable mode");
+            AboutText.Text = $"AllCloud {Updater.CurrentText} · engine {st.Version} (built in)";
         _init = false;
     }
 

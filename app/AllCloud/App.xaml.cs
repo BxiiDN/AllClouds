@@ -21,6 +21,9 @@ public partial class App : Application
     public static AppSettings Settings { get; private set; } = new();
     public static bool Exiting { get; private set; }
 
+    /// <summary>Completes when the built-in engine is running (drives mount in the background).</summary>
+    public static Task EngineReady { get; private set; } = Task.CompletedTask;
+
     private static readonly object LogLock = new();
 
     /// <summary>Appends a line to %LOCALAPPDATA%\AllCloud\logs\app.log (kept below 2 MB).</summary>
@@ -61,9 +64,19 @@ public partial class App : Application
             return;
         }
         Settings = AppSettings.Load();
+        // automated tests: --test-store=ID=DIR uses a local folder as a stand-in cloud account
+        foreach (var a in e.Args.Where(a => a.StartsWith("--test-store=", StringComparison.Ordinal)))
+        {
+            var kv = a["--test-store=".Length..].Split('=', 2);
+            if (kv.Length == 2) Engine.TestStores[kv[0]] = kv[1];
+        }
+        // sign-out / shutdown: unmount safely within the time Windows allows
+        SessionEnding += (_, _) => { Exiting = true; Engine.StopAsync().Wait(TimeSpan.FromSeconds(20)); };
         var themeArg = e.Args.FirstOrDefault(a => a.StartsWith("--theme=", StringComparison.Ordinal));
         ApplyTheme(themeArg != null ? themeArg["--theme=".Length..] : Settings.Theme);
         _ = ListenForActivation(_cts.Token);
+        EngineReady = Engine.ConnectAsync(CancellationToken.None);
+        EngineReady.ContinueWith(t => Log("engine start failed: " + t.Exception?.GetBaseException()), TaskContinuationOptions.OnlyOnFaulted);
         _tray = new Tray(ShowMainWindow, ExitAsync);
         _window = new MainWindow();
         var pageArg = e.Args.FirstOrDefault(a => a.StartsWith("--page=", StringComparison.Ordinal));
@@ -97,7 +110,7 @@ public partial class App : Application
         Exiting = true;
         _cts.Cancel();
         _tray?.ShowBusy("Unmounting drives safely…");
-        await Engine.StopPortableAsync();
+        await Engine.StopAsync();
         _tray?.Dispose();
         _window?.Close();
         Shutdown();

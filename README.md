@@ -21,7 +21,7 @@ Aplikasi / launcher game
         │  (Win32 file API)
    WinFsp (driver, drive X:)
         │
-AllCloud Engine (Go)
+AllCloud.exe — engine Go dimuat di dalam proses aplikasi
   ├─ blockfs   : file dipecah menjadi blok, dedup SHA-256, CRC-32C per 256 KiB,
   │              buffer RAM + write-back, journal metadata, prefetch prediktif
   ├─ rclone    : backend Google Drive (OAuth resmi), pacer/rate limit, RC API lokal
@@ -37,10 +37,12 @@ Google Drive / TeraBox (beberapa akun digabung)
 ## Instalasi
 
 1. Unduh `AllCloud-Setup.exe` dari [Releases](https://github.com/BxiiDN/AllClouds/releases).
-2. Jalankan. Installer memasang WinFsp (bila belum ada) dan layanan **AllCloud Engine** yang me-mount drive saat Windows menyala.
+2. Jalankan. Installer memasang WinFsp (bila belum ada) dan **AllCloud.exe** — satu file, engine ada di dalamnya. AllCloud berjalan di tray saat Windows menyala dan me-mount drive.
 3. Buka AllCloud → **Cloud accounts** → *Add Google Drive* / *Add TeraBox*, lalu **Drives** → *Create and mount*.
 
-`AllCloud-Portable.zip` tersedia untuk pemakaian tanpa instalasi (WinFsp harus sudah terpasang; drive hanya terlihat oleh sesi pengguna).
+`AllCloud-Portable.zip` berisi AllCloud.exe yang sama untuk dipakai tanpa instalasi (WinFsp harus sudah terpasang).
+
+Catatan: drive milik sesi pengguna yang menjalankan AllCloud. Program yang dijalankan "as administrator" dan layanan latar belakang (misalnya layanan EA app) mungkin tidak melihat drive.
 
 ### Login
 

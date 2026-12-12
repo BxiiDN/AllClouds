@@ -9,9 +9,10 @@ First public pre-release.
 - WinFsp mount through cgofuse: case-insensitive/case-preserving names, Windows attributes and creation time, readdir-plus, NTFS file system name, Windows cache manager enabled.
 - rclone v1.76.1 as a library: Google Drive backend (scope `drive.file`), credentials stored through a DPAPI-encrypted rclone config storage, local authenticated remote control API with `allcloud/*` methods.
 - New rclone backend `terabox` (session of the user's own account).
-- Windows service `AllCloudEngine` with safe unmount on stop; portable foreground mode.
+- Engine built as `allcloud_engine.dll` and loaded by AllCloud.exe: one file, one process. Safe unmount on exit, sign-out and shutdown.
 
 ### App
+- Fixed: the app closed when switching to Drives and other pages while no account or drive existed (empty lists arrived as null). Unexpected errors are now logged to `logs\app.log` instead of closing the app.
 - WPF (.NET 10) with the Windows 11 Fluent theme, light/dark/system.
 - Dashboard (capacity, speed chart, latency, connection), accounts, drives, game library (Steam/Epic/GOG detection, Steam library registration, warm-up, play, verify), performance modes (Gaming, Balanced, Low memory, custom), settings, tray icon, start with Windows, update from GitHub Releases with SHA-256 verification.
 

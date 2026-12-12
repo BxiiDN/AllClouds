@@ -34,7 +34,7 @@ public partial class AccountsPage : UserControl
         SetBusy("Waiting for Google sign-in…");
         try
         {
-            var blob = await GoogleSignIn.AuthorizeAsync(App.Engine.EnginePath, App.Settings.GoogleClientId, App.Settings.GoogleClientSecret, _cts.Token);
+            var blob = await GoogleSignIn.AuthorizeAsync(App.Settings.GoogleClientId, App.Settings.GoogleClientSecret, _cts.Token);
             SetBusy("Checking the account…");
             await MainWindow.RunAsync(() => App.Engine.CallAsync("allcloud/account/add", new { provider = "drive", authblob = blob, label = NextLabel("Google Drive") }));
         }

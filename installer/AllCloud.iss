@@ -51,13 +51,14 @@ Name: "{autodesktop}\AllCloud"; Filename: "{app}\AllCloud.exe"; Tasks: desktopic
 
 [Run]
 Filename: "msiexec.exe"; Parameters: "/i ""{tmp}\winfsp.msi"" /qn INSTALLLEVEL=1000"; StatusMsg: "Installing WinFsp (file system driver)..."; Flags: waituntilterminated; Check: NeedsWinFsp
-Filename: "{app}\allcloud-engine.exe"; Parameters: "install-service"; StatusMsg: "Registering the AllCloud Engine service..."; Flags: runhidden waituntilterminated
-Filename: "{sys}\sc.exe"; Parameters: "start AllCloudEngine"; Flags: runhidden waituntilterminated
+; earlier development builds used a separate service; remove it if present
+Filename: "{sys}\sc.exe"; Parameters: "delete AllCloudEngine"; Flags: runhidden waituntilterminated
 Filename: "{app}\AllCloud.exe"; Description: "{cm:LaunchProgram,AllCloud}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 Filename: "{app}\AllCloud.exe"; Parameters: "--tray"; Flags: nowait runasoriginaluser; Check: WizardSilent
 
-[UninstallRun]
-Filename: "{app}\allcloud-engine.exe"; Parameters: "uninstall-service"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveService"
+[Registry]
+; start AllCloud (and mount drives) when the user signs in; the app can turn this off in Settings
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "AllCloud"; ValueData: """{app}\AllCloud.exe"" --tray"; Flags: uninsdeletevalue
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
@@ -75,7 +76,7 @@ var
   Code: Integer;
   I: Integer;
 begin
-  { safe unmount: the service uploads pending data before it stops }
+  { legacy service of development builds (safe unmount: it uploads pending data before it stops) }
   Exec(ExpandConstant('{sys}\sc.exe'), 'stop AllCloudEngine', '', SW_HIDE, ewWaitUntilTerminated, Code);
   for I := 1 to 120 do
   begin

@@ -1,10 +1,8 @@
 AllCloud portable
 
 1. Install WinFsp (https://winfsp.dev/rel/) once. It is the file system driver AllCloud uses.
-2. Run AllCloud.exe. The engine runs as a child process of the app (no Windows service).
+2. Run AllCloud.exe. The engine is built into AllCloud.exe; there is nothing else to start.
 
-Differences to the installed version:
-- Drives are visible only to your own user session. Programs started "as administrator"
-  and Windows services (for example the EA app's background service) cannot see them.
-  Use AllCloud-Setup.exe for game launchers that install through a service.
-- Settings, encrypted sign-ins and drive metadata are stored in %LOCALAPPDATA%\AllCloud.
+Settings, encrypted sign-ins and drive metadata are stored in %LOCALAPPDATA%\AllCloud.
+Drives belong to your user session: programs started "as administrator" and Windows
+services (for example the EA app's background service) may not see them.

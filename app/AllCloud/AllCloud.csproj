@@ -27,6 +27,11 @@
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.*" />
   </ItemGroup>
 
+  <!-- the Go engine (built by CI into dist/engine) runs inside this process -->
+  <ItemGroup Condition="Exists('..\..\dist\engine\allcloud_engine.dll')">
+    <None Include="..\..\dist\engine\allcloud_engine.dll" Link="allcloud_engine.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <ItemGroup>
     <Resource Include="..\..\assets\logo-64.png" Link="Assets\logo-64.png" />
     <Resource Include="..\..\assets\logo-256.png" Link="Assets\logo-256.png" />

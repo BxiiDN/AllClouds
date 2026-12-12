@@ -10,14 +10,22 @@
 | `engine/backend/terabox` | Go | rclone backend for TeraBox |
 | `engine/internal/core` | Go | accounts, drives, mounts, reconnect supervision, `allcloud/*` rc methods, DPAPI config storage |
 | `engine/internal/secret` | Go | DPAPI (`CryptProtectData`) wrapper |
-| `engine/cmd/allcloud-engine` | Go | entry point: Windows service, portable mode, Google `authorize` helper |
-| `app/AllCloud` | C# / WPF | desktop app |
+| `engine/internal/host` | Go | starts/stops the engine inside a process, Google sign-in |
+| `engine/cmd/allcloud-dll` | Go | `allcloud_engine.dll` (c-shared) loaded by AllCloud.exe |
+| `engine/cmd/allcloud-engine` | Go | headless engine used only by the automated tests |
+| `app/AllCloud` | C# / WPF | desktop app; hosts the engine in its own process; published as a single `AllCloud.exe` |
 | `installer` | Inno Setup | installer, bundles WinFsp |
 | `tests/fsprobe`, `tests/integration` | Go / PowerShell | real WinFsp integration test |
 
 ## Why rclone is used as a library
 
 rclone's VFS layer (`vfs-cache-mode`) keeps file data in a local cache directory for any random write. That conflicts with the "no local cache" requirement, and pointing the cache at the mounted drive itself would recurse. AllCloud therefore replaces the VFS layer with its own block file system and uses rclone for what it does well: provider backends, OAuth, request pacing and retries, and the remote control server. rclone's source is not forked; it is imported at a pinned version, which keeps upstream security fixes easy to take.
+
+## One process
+
+AllCloud.exe loads the Go engine (`allcloud_engine.dll`, bundled inside the single-file executable) into its own process. The drives are mounted while AllCloud runs; it starts with Windows (tray) and closing the window keeps it in the notification area. Exit from the tray, sign-out and shutdown unmount every drive safely after uploading pending data.
+
+Consequence of the one-process design: drive letters belong to the signed-in user's session. Programs started "as administrator" and Windows services (for example the EA app's background service) may not see the drive.
 
 ## Data layout in the cloud
 
@@ -50,7 +58,7 @@ A file is a list of block references `{object, offset, length, valid, sha256, cr
 
 ## Security
 
-* rc API: `127.0.0.1` only, HTTP basic auth with a random password generated at every start, written to `ui/rc.json`. In service mode the data directory is restricted to SYSTEM and Administrators; signed-in users can read only `ui/`.
+* rc API: `127.0.0.1` only, HTTP basic auth with a random password generated at every start. The engine runs inside AllCloud.exe; `ui/rc.json` (readable only by the user) exists for diagnostics.
 * Credentials: rclone config sections live in memory and are saved per account as DPAPI-encrypted files (`secrets/acct_<id>.bin`). Refreshed OAuth tokens are re-encrypted automatically. Errors are redacted before logging.
 * Accounts are isolated: each has its own rclone remote and credentials file; a drive only reads objects whose account is recorded in its metadata.
 
@@ -60,11 +68,12 @@ Ditulis ke disk lokal oleh AllCloud:
 
 | Lokasi | Isi | Ukuran tipikal |
 |---|---|---|
-| `C:\Program Files\AllCloud` | program | ~150 MB |
-| `%ProgramData%\AllCloud\config.json` | daftar akun/drive, pengaturan | < 10 KB |
-| `%ProgramData%\AllCloud\secrets` | sesi login terenkripsi DPAPI | < 10 KB |
-| `%ProgramData%\AllCloud\meta\<drive>` | journal metadata (nama, ukuran, referensi blok) | ~1–3 MB per 100 GB data |
-| `%ProgramData%\AllCloud\logs` | log (maks 4 × 5 MB) | < 20 MB |
+| `C:\Program Files\AllCloud\AllCloud.exe` | program (satu file) | ~100 MB |
+| `%TEMP%\.net\AllCloud` | isi program yang dibuka dari AllCloud.exe saat pertama kali jalan | ~200 MB |
+| `%LOCALAPPDATA%\AllCloud\config.json` | daftar akun/drive, pengaturan | < 10 KB |
+| `%LOCALAPPDATA%\AllCloud\secrets` | sesi login terenkripsi DPAPI | < 10 KB |
+| `%LOCALAPPDATA%\AllCloud\meta\<drive>` | journal metadata (nama, ukuran, referensi blok) | ~1–3 MB per 100 GB data |
+| `%LOCALAPPDATA%\AllCloud\logs` | log engine (maks 4 × 5 MB) dan app.log | < 25 MB |
 | `%LOCALAPPDATA%\AllCloud\app.json` | preferensi aplikasi | < 5 KB |
 
 Tidak ditulis oleh AllCloud, tetapi dapat terjadi di Windows dan perlu diketahui:

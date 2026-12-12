@@ -61,8 +61,8 @@ public partial class MainWindow : Window
         try
         {
             ConnectionText.Text = "Starting engine…";
-            await App.Engine.ConnectAsync(CancellationToken.None);
-            ConnectionText.Text = App.Engine.ServiceMode ? "Engine: Windows service" : "Engine: portable mode";
+            await App.EngineReady;
+            ConnectionText.Text = "Engine running";
             _timer.Start();
             await PollAsync();
             if (Environment.GetCommandLineArgs().Contains("--selftest-pages")) _ = SelfTestPagesAsync();
@@ -83,7 +83,7 @@ public partial class MainWindow : Window
         {
             var s = await App.Engine.StatusAsync();
             Last = s;
-            ConnectionText.Text = App.Engine.ServiceMode ? "Engine: Windows service" : "Engine: portable mode";
+            ConnectionText.Text = "Engine running";
             Publish(s);
         }
         catch (Exception ex)

@@ -1,5 +1,5 @@
 using System;
-using System.Diagnostics;
+using System.Collections.Generic;
 using System.IO;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -13,96 +13,37 @@ using AllCloud.Models;
 namespace AllCloud.Services;
 
 /// <summary>
-/// Talks to the AllCloud engine through its local rclone remote control API
-/// (127.0.0.1 only, HTTP basic authentication with a per-start password).
+/// Runs the AllCloud engine inside this process and talks to it through its
+/// local rclone remote control API (127.0.0.1 only, HTTP basic authentication
+/// with a password generated at every start).
 /// </summary>
 public sealed class EngineClient : IDisposable
 {
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromMinutes(30) };
     private string? _url;
-    private Process? _portable;
+    private bool _started;
 
-    public bool ServiceMode { get; private set; }
-    public string DataDir { get; private set; } = "";
-    public string EnginePath => Path.Combine(AppContext.BaseDirectory, "allcloud-engine.exe");
-
-    public static string ServiceDataDir =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "AllCloud");
+    public string DataDir => UserDataDir;
 
     public static string UserDataDir =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AllCloud");
 
-    /// <summary>Connects to the service, or starts the engine in portable mode.</summary>
+    /// <summary>Local folders standing in for cloud accounts (automated tests only).</summary>
+    public Dictionary<string, string> TestStores { get; } = new();
+
     public async Task ConnectAsync(CancellationToken ct)
     {
-        if (await TryUseInfoAsync(ServiceDataDir, ct)) { ServiceMode = true; DataDir = ServiceDataDir; return; }
-        if (await TryUseInfoAsync(UserDataDir, ct)) { ServiceMode = false; DataDir = UserDataDir; return; }
-        if (IsServiceInstalled())
-        {
-            // service installed but not answering yet (e.g. still starting)
-            for (int i = 0; i < 60 && !ct.IsCancellationRequested; i++)
-            {
-                await Task.Delay(1000, ct);
-                if (await TryUseInfoAsync(ServiceDataDir, ct)) { ServiceMode = true; DataDir = ServiceDataDir; return; }
-            }
-            throw new InvalidOperationException("The AllCloud Engine service is not responding. Open Services and start \"AllCloud Engine\", or reinstall AllCloud.");
-        }
-        // portable mode: run the engine as a child process of the app
-        if (!File.Exists(EnginePath)) throw new FileNotFoundException("allcloud-engine.exe is missing next to AllCloud.exe");
-        var stale = Path.Combine(UserDataDir, "ui", "rc.json");
-        if (File.Exists(stale)) File.Delete(stale);
-        var psi = new ProcessStartInfo(EnginePath, $"run --data \"{UserDataDir}\"")
-        {
-            CreateNoWindow = true,
-            UseShellExecute = false,
-        };
-        _portable = Process.Start(psi);
-        for (int i = 0; i < 120 && !ct.IsCancellationRequested; i++)
-        {
-            await Task.Delay(500, ct);
-            if (await TryUseInfoAsync(UserDataDir, ct)) { ServiceMode = false; DataDir = UserDataDir; return; }
-            if (_portable is { HasExited: true }) throw new InvalidOperationException($"The engine stopped (exit code {_portable.ExitCode}). See {Path.Combine(UserDataDir, "logs")}.");
-        }
-        throw new TimeoutException("The engine did not start.");
-    }
-
-    private static bool IsServiceInstalled()
-    {
-        try
-        {
-            using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\AllCloudEngine");
-            return key != null;
-        }
-        catch { return false; }
-    }
-
-    private async Task<bool> TryUseInfoAsync(string dataDir, CancellationToken ct)
-    {
-        try
-        {
-            var file = Path.Combine(dataDir, "ui", "rc.json");
-            if (!File.Exists(file)) return false;
-            var info = JsonNode.Parse(await File.ReadAllTextAsync(file, ct))!;
-            var url = info["url"]!.GetValue<string>().TrimEnd('/');
-            var user = info["user"]!.GetValue<string>();
-            var pass = info["pass"]!.GetValue<string>();
-            if (!url.StartsWith("http://127.0.0.1:", StringComparison.Ordinal)) return false;
-            _url = url;
-            _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Basic",
-                Convert.ToBase64String(Encoding.ASCII.GetBytes($"{user}:{pass}")));
-            await CallAsync("allcloud/status", null, ct, TimeSpan.FromSeconds(5));
-            return true;
-        }
-        catch
-        {
-            _url = null;
-            return false;
-        }
+        var opts = JsonSerializer.Serialize(new { dataDir = UserDataDir, testStores = TestStores });
+        var (url, user, pass) = await Task.Run(() => NativeEngine.Start(opts), ct);
+        _url = url.TrimEnd('/');
+        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Basic",
+            Convert.ToBase64String(Encoding.ASCII.GetBytes($"{user}:{pass}")));
+        _started = true;
     }
 
     public async Task<JsonNode?> CallAsync(string method, object? body = null, CancellationToken ct = default, TimeSpan? timeout = null)
     {
-        if (_url == null) throw new InvalidOperationException("Not connected to the engine.");
+        if (_url == null) throw new InvalidOperationException("The engine is still starting.");
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         if (timeout is { } t) cts.CancelAfter(t);
         var json = JsonSerializer.Serialize(body ?? new { });
@@ -134,12 +75,13 @@ public sealed class EngineClient : IDisposable
         return st;
     }
 
-    /// <summary>Stops a portable engine (safe unmount). The service keeps running.</summary>
-    public async Task StopPortableAsync()
+    /// <summary>Unmounts every drive safely (uploads pending data) and stops the engine.</summary>
+    public async Task StopAsync()
     {
-        if (_portable == null || _portable.HasExited) return;
-        try { await CallAsync("allcloud/shutdown", null, default, TimeSpan.FromSeconds(10)); } catch { }
-        await Task.Run(() => _portable.WaitForExit(600_000));
+        if (!_started) return;
+        _started = false;
+        _url = null;
+        await Task.Run(NativeEngine.Stop).ConfigureAwait(false);
     }
 
     public void Dispose() => _http.Dispose();
