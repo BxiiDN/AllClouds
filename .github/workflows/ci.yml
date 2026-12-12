@@ -211,6 +211,37 @@ jobs:
             dist/AllCloud-Portable.zip
             dist/SHA256SUMS.txt
 
+  ui-screenshots:
+    name: UI screenshots (Windows)
+    runs-on: windows-latest
+    needs: app-windows
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: AllCloud-*
+          path: dist
+          merge-multiple: true
+      - name: Install WinFsp
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $asset = gh release view $env:WINFSP_TAG -R winfsp/winfsp --json assets --jq '.assets[] | select(.name | endswith(".msi")) | .name'
+          gh release download $env:WINFSP_TAG -R winfsp/winfsp -p $asset -D winfsp
+          Start-Process msiexec.exe -Wait -ArgumentList "/i `"winfsp\$asset`" /qn INSTALLLEVEL=1000"
+      - name: Capture
+        shell: pwsh
+        run: |
+          Expand-Archive dist/AllCloud-Portable.zip app
+          ./tests/integration/screenshots.ps1 -AppDir "$PWD\app" -Out "$PWD\shots"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-screenshots
+          path: shots
+
   release:
     name: Publish GitHub release
     runs-on: ubuntu-latest

@@ -32,10 +32,13 @@ public partial class App : Application
             return;
         }
         Settings = AppSettings.Load();
-        ApplyTheme(Settings.Theme);
+        var themeArg = e.Args.FirstOrDefault(a => a.StartsWith("--theme=", StringComparison.Ordinal));
+        ApplyTheme(themeArg != null ? themeArg["--theme=".Length..] : Settings.Theme);
         _ = ListenForActivation(_cts.Token);
         _tray = new Tray(ShowMainWindow, ExitAsync);
         _window = new MainWindow();
+        var pageArg = e.Args.FirstOrDefault(a => a.StartsWith("--page=", StringComparison.Ordinal));
+        if (pageArg != null) _window.SelectPage(pageArg["--page=".Length..]);
         bool trayStart = e.Args.Contains("--tray") && Settings.StartMinimized;
         if (!trayStart) _window.Show();
         try { AllCloud.Services.Startup.Apply(Settings.StartWithWindows); } catch { }

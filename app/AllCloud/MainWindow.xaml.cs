@@ -32,6 +32,13 @@ public partial class MainWindow : Window
         _timer.Tick += async (_, _) => await PollAsync();
     }
 
+    /// <summary>Opens a page by key (dashboard, drives, accounts, games, performance, settings).</summary>
+    public void SelectPage(string key)
+    {
+        foreach (var o in Nav.Items)
+            if (o is ListBoxItem i && (string)i.Tag == key) { Nav.SelectedItem = i; return; }
+    }
+
     private async Task ConnectAsync()
     {
         try
