@@ -1,0 +1,83 @@
+<UserControl x:Class="AllCloud.Pages.PerformancePage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel>
+        <TextBlock Text="Performance" Style="{StaticResource PageTitle}" />
+        <TextBlock Style="{StaticResource PageSubtitle}"
+                   Text="AllCloud keeps no file data on your disks, so RAM is its only buffer. Choose how much RAM it may use and how aggressively it reads ahead. Changes apply immediately to mounted drives." />
+
+        <Border Style="{StaticResource Card}">
+            <StackPanel>
+                <RadioButton x:Name="Gaming" GroupName="mode" Tag="gaming" Checked="Mode_Checked">
+                    <StackPanel>
+                        <TextBlock Text="Gaming" FontWeight="SemiBold" />
+                        <TextBlock Style="{StaticResource Caption}" Text="768 MB read cache, 256 MB write buffer, read-ahead up to 64 MB, 16 parallel downloads, start-up prefetch on." />
+                    </StackPanel>
+                </RadioButton>
+                <RadioButton x:Name="Balanced" GroupName="mode" Tag="balanced" Checked="Mode_Checked" Margin="0,12,0,0">
+                    <StackPanel>
+                        <TextBlock Text="Balanced" FontWeight="SemiBold" />
+                        <TextBlock Style="{StaticResource Caption}" Text="320 MB read cache, 128 MB write buffer, read-ahead up to 16 MB, 8 parallel downloads." />
+                    </StackPanel>
+                </RadioButton>
+                <RadioButton x:Name="LowMemory" GroupName="mode" Tag="lowmemory" Checked="Mode_Checked" Margin="0,12,0,0">
+                    <StackPanel>
+                        <TextBlock Text="Low memory" FontWeight="SemiBold" />
+                        <TextBlock Style="{StaticResource Caption}" Text="96 MB read cache, 48 MB write buffer, read-ahead up to 4 MB, 4 parallel downloads. For 8 GB PCs running heavy games." />
+                    </StackPanel>
+                </RadioButton>
+            </StackPanel>
+        </Border>
+
+        <TextBlock Text="Custom limits" Style="{StaticResource SectionTitle}" />
+        <Border Style="{StaticResource Card}">
+            <StackPanel>
+                <CheckBox x:Name="CustomBox" Content="Use custom values instead of the selected mode" Checked="Custom_Changed" Unchecked="Custom_Changed" />
+                <Grid x:Name="CustomGrid" Margin="0,12,0,0" IsEnabled="False">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="220" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="90" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition />
+                    </Grid.RowDefinitions>
+                    <TextBlock Text="Read cache (MB)" VerticalAlignment="Center" />
+                    <Slider x:Name="CacheSlider" Grid.Column="1" Minimum="32" Maximum="2048" TickFrequency="32" IsSnapToTickEnabled="True" Margin="0,6" />
+                    <TextBlock Grid.Column="2" Text="{Binding Value, ElementName=CacheSlider}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                    <TextBlock Grid.Row="1" Text="Write buffer (MB)" VerticalAlignment="Center" />
+                    <Slider x:Name="DirtySlider" Grid.Row="1" Grid.Column="1" Minimum="32" Maximum="1024" TickFrequency="16" IsSnapToTickEnabled="True" Margin="0,6" />
+                    <TextBlock Grid.Row="1" Grid.Column="2" Text="{Binding Value, ElementName=DirtySlider}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                    <TextBlock Grid.Row="2" Text="Maximum read-ahead (MB)" VerticalAlignment="Center" />
+                    <Slider x:Name="AheadSlider" Grid.Row="2" Grid.Column="1" Minimum="1" Maximum="256" TickFrequency="1" IsSnapToTickEnabled="True" Margin="0,6" />
+                    <TextBlock Grid.Row="2" Grid.Column="2" Text="{Binding Value, ElementName=AheadSlider}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                    <TextBlock Grid.Row="3" Text="Parallel downloads" VerticalAlignment="Center" />
+                    <Slider x:Name="DownSlider" Grid.Row="3" Grid.Column="1" Minimum="1" Maximum="48" TickFrequency="1" IsSnapToTickEnabled="True" Margin="0,6" />
+                    <TextBlock Grid.Row="3" Grid.Column="2" Text="{Binding Value, ElementName=DownSlider}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                    <TextBlock Grid.Row="4" Text="Parallel uploads" VerticalAlignment="Center" />
+                    <Slider x:Name="UpSlider" Grid.Row="4" Grid.Column="1" Minimum="1" Maximum="16" TickFrequency="1" IsSnapToTickEnabled="True" Margin="0,6" />
+                    <TextBlock Grid.Row="4" Grid.Column="2" Text="{Binding Value, ElementName=UpSlider}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                    <CheckBox x:Name="TraceBox" Grid.Row="5" Grid.ColumnSpan="3" Content="Learn and prefetch what applications read at start-up" Margin="0,8,0,0" />
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <TextBlock Text="Bandwidth" Style="{StaticResource SectionTitle}" />
+        <Border Style="{StaticResource Card}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="220" />
+                    <ColumnDefinition Width="160" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions><RowDefinition /><RowDefinition /></Grid.RowDefinitions>
+                <TextBlock Text="Download limit (KB/s, 0 = none)" VerticalAlignment="Center" />
+                <TextBox x:Name="DownLimit" Grid.Column="1" Margin="0,4" />
+                <TextBlock Grid.Row="1" Text="Upload limit (KB/s, 0 = none)" VerticalAlignment="Center" />
+                <TextBox x:Name="UpLimit" Grid.Row="1" Grid.Column="1" Margin="0,4" />
+            </Grid>
+        </Border>
+
+        <Button Content="Apply" Style="{DynamicResource AccentButtonStyle}" HorizontalAlignment="Left" Padding="20,7" Click="Apply_Click" Margin="0,8,0,0" />
+        <TextBlock x:Name="Current" Style="{StaticResource Caption}" Margin="0,12,0,0" />
+    </StackPanel>
+</UserControl>

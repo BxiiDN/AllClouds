@@ -1,0 +1,63 @@
+<UserControl x:Class="AllCloud.Pages.SettingsPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel>
+        <TextBlock Text="Settings" Style="{StaticResource PageTitle}" />
+        <TextBlock Text="Appearance, start-up, updates and sign-in options." Style="{StaticResource PageSubtitle}" />
+
+        <Border Style="{StaticResource Card}">
+            <StackPanel>
+                <DockPanel>
+                    <TextBlock Text="Theme" VerticalAlignment="Center" />
+                    <ComboBox x:Name="ThemeBox" Width="160" HorizontalAlignment="Right" SelectionChanged="Theme_Changed">
+                        <ComboBoxItem>System</ComboBoxItem>
+                        <ComboBoxItem>Light</ComboBoxItem>
+                        <ComboBoxItem>Dark</ComboBoxItem>
+                    </ComboBox>
+                </DockPanel>
+                <CheckBox x:Name="StartBox" Content="Start AllCloud when I sign in to Windows" Margin="0,14,0,0" Click="Save_Click" />
+                <CheckBox x:Name="MinBox" Content="Start minimized to the notification area" Margin="0,8,0,0" Click="Save_Click" />
+                <CheckBox x:Name="TrayBox" Content="Closing the window keeps AllCloud running in the notification area" Margin="0,8,0,0" Click="Save_Click" />
+            </StackPanel>
+        </Border>
+
+        <TextBlock Text="Updates" Style="{StaticResource SectionTitle}" />
+        <Border Style="{StaticResource Card}">
+            <StackPanel>
+                <CheckBox x:Name="UpdateBox" Content="Check GitHub Releases for updates automatically" Click="Save_Click" />
+                <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                    <Button x:Name="CheckButton" Content="Check now" Click="Check_Click" />
+                    <Button x:Name="InstallButton" Content="Install update" Style="{DynamicResource AccentButtonStyle}" Margin="8,0,0,0" Visibility="Collapsed" Click="Install_Click" />
+                    <TextBlock x:Name="UpdateText" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="12,0,0,0" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
+        <TextBlock Text="Google sign-in (optional)" Style="{StaticResource SectionTitle}" />
+        <Border Style="{StaticResource Card}">
+            <StackPanel>
+                <TextBlock Style="{StaticResource Caption}" Text="By default AllCloud signs in with rclone's shared Google client, whose request quota is shared with other users. For better speed create your own OAuth client (Desktop app) in Google Cloud Console and enter it here before adding an account. The secret is stored encrypted." />
+                <TextBlock Text="Client ID" Margin="0,10,0,4" />
+                <TextBox x:Name="ClientIdBox" />
+                <TextBlock Text="Client secret" Margin="0,10,0,4" />
+                <PasswordBox x:Name="ClientSecretBox" />
+                <Button Content="Save" HorizontalAlignment="Left" Margin="0,12,0,0" Click="SaveClient_Click" />
+            </StackPanel>
+        </Border>
+
+        <TextBlock Text="About" Style="{StaticResource SectionTitle}" />
+        <Border Style="{StaticResource Card}">
+            <StackPanel>
+                <TextBlock x:Name="AboutText" TextWrapping="Wrap" />
+                <TextBlock Style="{StaticResource Caption}" Margin="0,8,0,0"
+                           Text="AllCloud is free and open source (MIT). Built on rclone (MIT) and WinFsp (GPLv3 with FLOSS exception). No ads, no subscription, no AllCloud account." />
+                <TextBlock Style="{StaticResource Caption}" Margin="0,8,0,0"
+                           Text="Local disk use: program files, configuration, encrypted sessions, a small metadata journal and logs. File data is never written to local disks by AllCloud. Windows itself may still page RAM to pagefile.sys, and GPU drivers keep their own shader caches in your user profile." />
+                <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                    <Button Content="Open logs folder" Click="Logs_Click" />
+                    <Button Content="Project on GitHub" Margin="8,0,0,0" Click="Github_Click" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

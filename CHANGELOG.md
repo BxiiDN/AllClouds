@@ -1,0 +1,19 @@
+# Changelog
+
+## 0.1.0 – unreleased
+
+First public pre-release.
+
+### Engine
+- `blockfs`: cloud-only block file system. Fixed-size blocks (1–16 MiB per drive), SHA-256 deduplication (also between concurrent uploads), all-zero blocks stored as holes, small blocks packed into shared objects, CRC-32C per 256 KiB piece verified on every read, RAM-only read cache and write-back buffer with back-pressure, adaptive read-ahead, predictive start-up prefetch per game folder, metadata journal with torn-write recovery, metadata snapshots replicated to the cloud, delayed garbage collection, orphan cleanup, multi-account placement by free space with failover.
+- WinFsp mount through cgofuse: case-insensitive/case-preserving names, Windows attributes and creation time, readdir-plus, NTFS file system name, Windows cache manager enabled.
+- rclone v1.76.1 as a library: Google Drive backend (scope `drive.file`), credentials stored through a DPAPI-encrypted rclone config storage, local authenticated remote control API with `allcloud/*` methods.
+- New rclone backend `terabox` (session of the user's own account).
+- Windows service `AllCloudEngine` with safe unmount on stop; portable foreground mode.
+
+### App
+- WPF (.NET 10) with the Windows 11 Fluent theme, light/dark/system.
+- Dashboard (capacity, speed chart, latency, connection), accounts, drives, game library (Steam/Epic/GOG detection, Steam library registration, warm-up, play, verify), performance modes (Gaming, Balanced, Low memory, custom), settings, tray icon, start with Windows, update from GitHub Releases with SHA-256 verification.
+
+### Distribution
+- `AllCloud-Setup.exe` (Inno Setup, bundles WinFsp), `AllCloud-Portable.zip`, `SHA256SUMS.txt`, CI with unit tests, WinFsp integration test and installer test.

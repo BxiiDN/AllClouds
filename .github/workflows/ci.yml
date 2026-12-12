@@ -104,3 +104,91 @@ jobs:
         with:
           name: engine
           path: dist/allcloud-engine.exe
+
+  app-windows:
+    name: App, installer and portable package
+    runs-on: windows-latest
+    needs: engine-windows
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = if ($env:GITHUB_REF -like 'refs/tags/v*') { $env:GITHUB_REF_NAME.TrimStart('v') } else { "0.1.0-dev.$env:GITHUB_RUN_NUMBER" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          "numeric=$($v.Split('-')[0])" >> $env:GITHUB_OUTPUT
+      - uses: actions/download-artifact@v4
+        with:
+          name: engine
+          path: dist/engine
+      - name: Build app
+        run: dotnet publish app/AllCloud/AllCloud.csproj -c Release -r win-x64 --self-contained true -p:Version=${{ steps.ver.outputs.numeric }} -p:InformationalVersion=${{ steps.ver.outputs.version }} -o dist/app
+      - name: Add engine and notices
+        shell: pwsh
+        run: |
+          Copy-Item dist/engine/allcloud-engine.exe dist/app/
+          Copy-Item LICENSE, THIRD_PARTY_NOTICES.md dist/app/
+      - name: Smoke test packaged engine
+        shell: pwsh
+        run: |
+          $v = & dist/app/allcloud-engine.exe version
+          if ($v -ne '${{ steps.ver.outputs.version }}') { throw "engine version '$v'" }
+          "engine $v"
+      - name: Download WinFsp installer
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $asset = gh release view $env:WINFSP_TAG -R winfsp/winfsp --json assets --jq '.assets[] | select(.name | endswith(".msi")) | .name'
+          gh release download $env:WINFSP_TAG -R winfsp/winfsp -p $asset -O dist/winfsp.msi
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc /DAppVersion=${{ steps.ver.outputs.version }} installer/AllCloud.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+      - name: Portable package and checksums
+        shell: pwsh
+        run: |
+          Copy-Item installer/PORTABLE.txt dist/app/
+          Compress-Archive -Path dist/app/* -DestinationPath dist/AllCloud-Portable.zip -CompressionLevel Optimal
+          $lines = foreach ($f in 'AllCloud-Setup.exe','AllCloud-Portable.zip') { "$((Get-FileHash dist/$f -Algorithm SHA256).Hash.ToLower())  $f" }
+          $lines | Set-Content -Encoding ascii dist/SHA256SUMS.txt
+          Get-Content dist/SHA256SUMS.txt
+          Get-ChildItem dist | Format-Table Name, Length
+      - name: Installer test (silent install, service, uninstall)
+        shell: pwsh
+        run: |
+          $p = Start-Process dist/AllCloud-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/LOG=install.log' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content install.log -Tail 40; throw "setup exit code $($p.ExitCode)" }
+          Get-Process AllCloud -ErrorAction SilentlyContinue | Stop-Process -Force
+          $svc = Get-Service AllCloudEngine
+          $deadline = (Get-Date).AddSeconds(60)
+          while (-not (Test-Path "$env:ProgramData\AllCloud\ui\rc.json")) { if ((Get-Date) -gt $deadline) { throw 'service did not publish its API' }; Start-Sleep 1 }
+          $info = Get-Content "$env:ProgramData\AllCloud\ui\rc.json" | ConvertFrom-Json
+          $auth = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("$($info.user):$($info.pass)"))
+          $st = Invoke-RestMethod -Method Post -Uri ($info.url.TrimEnd("/") + "/allcloud/status") -Headers @{Authorization=$auth} -ContentType 'application/json' -Body '{}'
+          "service: $($svc.Status), engine version $($st.version), WinFsp: $(Test-Path 'C:\Program Files (x86)\WinFsp\bin\winfsp-x64.dll')"
+          $u = Start-Process "C:\Program Files\AllCloud\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES' -Wait -PassThru
+          if (Get-Service AllCloudEngine -ErrorAction SilentlyContinue) { throw 'service still registered after uninstall' }
+          "uninstall exit code $($u.ExitCode)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AllCloud-${{ steps.ver.outputs.version }}
+          path: |
+            dist/AllCloud-Setup.exe
+            dist/AllCloud-Portable.zip
+            dist/SHA256SUMS.txt
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $notes = "See CHANGELOG.md and docs/TEST-RESULTS.md."
+          gh release create $env:GITHUB_REF_NAME dist/AllCloud-Setup.exe dist/AllCloud-Portable.zip dist/SHA256SUMS.txt --title "AllCloud $env:GITHUB_REF_NAME" --notes $notes

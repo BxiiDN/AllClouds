@@ -1,0 +1,64 @@
+<UserControl x:Class="AllCloud.Pages.GamesPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel>
+        <TextBlock Text="Game library" Style="{StaticResource PageTitle}" />
+        <TextBlock Style="{StaticResource PageSubtitle}"
+                   Text="Games installed on a Cloud SSD drive run on this PC's CPU and GPU. Launchers install, update and verify them as on any other drive; AllCloud streams the files from the cloud and learns what each game reads at start-up to load it ahead next time." />
+
+        <DockPanel Margin="0,0,0,8">
+            <TextBlock Text="Drive for games" VerticalAlignment="Center" Margin="0,0,8,0" />
+            <ComboBox x:Name="DriveBox" Width="200" DisplayMemberPath="Title" SelectionChanged="DriveBox_SelectionChanged" />
+            <Button Content="Refresh" HorizontalAlignment="Right" Click="Refresh_Click" />
+        </DockPanel>
+
+        <TextBlock Text="Installed on AllCloud" Style="{StaticResource SectionTitle}" />
+        <TextBlock x:Name="NoGames" Style="{StaticResource Caption}" Visibility="Collapsed"
+                   Text="No games found on AllCloud drives yet. Prepare a launcher below, install a game to the AllCloud drive, then refresh." />
+        <ItemsControl x:Name="GameList">
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <Border Style="{StaticResource Card}">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Content="Warm up" Tag="{Binding}" Click="Warm_Click" ToolTip="Load the files this game read at its last start into RAM" />
+                                <Button Content="Verify" Tag="{Binding}" Click="Verify_Click" Margin="8,0,0,0" />
+                                <Button Content="Folder" Tag="{Binding}" Click="Folder_Click" Margin="8,0,0,0" />
+                                <Button Content="Play" Tag="{Binding}" Click="Play_Click" Style="{DynamicResource AccentButtonStyle}" Margin="8,0,0,0" Padding="18,5" />
+                            </StackPanel>
+                            <StackPanel>
+                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="15" />
+                                <TextBlock Style="{StaticResource Caption}">
+                                    <Run Text="{Binding Launcher, Mode=OneWay}" /><Run Text=" · " /><Run Text="{Binding InstallDir, Mode=OneWay}" /><Run Text="  " /><Run Text="{Binding SizeText, Mode=OneWay}" />
+                                </TextBlock>
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <Button Content="Add a game executable…" HorizontalAlignment="Left" Click="AddExe_Click" Margin="0,4,0,0" />
+
+        <TextBlock Text="Launchers" Style="{StaticResource SectionTitle}" />
+        <ItemsControl x:Name="LauncherList">
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <Border Style="{StaticResource Card}">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Content="Prepare folder" Tag="{Binding}" Click="Prepare_Click" />
+                                <Button Content="Open" Tag="{Binding}" Click="OpenLauncher_Click" Margin="8,0,0,0" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,16,0">
+                                <TextBlock FontWeight="SemiBold" FontSize="15">
+                                    <Run Text="{Binding Name, Mode=OneWay}" />
+                                </TextBlock>
+                                <TextBlock Text="{Binding Support}" Style="{StaticResource Caption}" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+    </StackPanel>
+</UserControl>

@@ -65,6 +65,7 @@ type Node struct {
 	Blocks []BlockRef `json:"b,omitempty"`
 
 	children map[string]uint64 // folded name -> ino (directories only)
+	typ      uint32            // file type bits, immutable after creation (read without locks)
 
 	// run time state
 	mu      sync.Mutex
@@ -73,10 +74,17 @@ type Node struct {
 }
 
 // IsDir reports whether n is a directory.
-func (n *Node) IsDir() bool { return n.Mode&ModeTypeMask == ModeDir }
+func (n *Node) IsDir() bool { return n.kind() == ModeDir }
+
+func (n *Node) kind() uint32 {
+	if n.typ != 0 {
+		return n.typ
+	}
+	return n.Mode & ModeTypeMask
+}
 
 // IsLink reports whether n is a symbolic link.
-func (n *Node) IsLink() bool { return n.Mode&ModeTypeMask == ModeLink }
+func (n *Node) IsLink() bool { return n.kind() == ModeLink }
 
 // attrCopy returns a copy of the node without data block references.
 func (n *Node) attrCopy() *Node {
@@ -151,6 +159,7 @@ func (st *state) rebuild() {
 		o.refs = 0
 	}
 	for _, n := range st.Nodes {
+		n.typ = n.Mode & ModeTypeMask
 		if n.IsDir() {
 			n.children = map[string]uint64{}
 		}
@@ -208,7 +217,7 @@ func (st *state) apply(o *op) error {
 		}
 		cur, ok := st.Nodes[n.Ino]
 		if !ok {
-			cur = &Node{Ino: n.Ino}
+			cur = &Node{Ino: n.Ino, typ: n.Mode & ModeTypeMask}
 			st.Nodes[n.Ino] = cur
 			if n.Mode&ModeTypeMask == ModeDir {
 				cur.children = map[string]uint64{}
@@ -220,7 +229,10 @@ func (st *state) apply(o *op) error {
 				}
 			}
 		}
-		cur.Parent, cur.Name, cur.Mode, cur.Size = n.Parent, n.Name, n.Mode, n.Size
+		if mode := cur.kind() | n.Mode&^ModeTypeMask; cur.Mode != mode {
+			cur.Mode = mode
+		}
+		cur.Parent, cur.Name, cur.Size = n.Parent, n.Name, n.Size
 		cur.Atime, cur.Mtime, cur.Ctime, cur.Btime = n.Atime, n.Mtime, n.Ctime, n.Btime
 		cur.Flags, cur.Target = n.Flags, n.Target
 		if cur.Ino != RootIno {
