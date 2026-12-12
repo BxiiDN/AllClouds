@@ -8,6 +8,12 @@ Gratis selamanya, open source (MIT), tanpa iklan, tanpa langganan, tanpa akun Al
 
 > Status: pra-rilis (0.1). Lihat [status fitur](#status-fitur) dan [hasil pengujian](docs/TEST-RESULTS.md) sebelum memakainya untuk data penting.
 
+<p align="center">
+<img src="https://raw.githubusercontent.com/BxiiDN/AllClouds/screenshots/Light-dashboard.png" width="49%" alt="Dashboard">
+<img src="https://raw.githubusercontent.com/BxiiDN/AllClouds/screenshots/Dark-drives.png" width="49%" alt="Drives (dark)">
+</p>
+<p align="center"><sub>Screenshot diambil otomatis oleh CI dari build terbaru, di Windows dengan WinFsp.</sub></p>
+
 ## Cara kerja singkat
 
 ```
