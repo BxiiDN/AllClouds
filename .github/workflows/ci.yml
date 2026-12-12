@@ -128,6 +128,7 @@ jobs:
   app-windows:
     name: App, installer and portable package
     runs-on: windows-latest
+    timeout-minutes: 40
     needs: engine-windows
     steps:
       - uses: actions/checkout@v5
@@ -184,7 +185,9 @@ jobs:
       - name: Installer test (silent install, service, uninstall)
         shell: pwsh
         run: |
-          $p = Start-Process dist/AllCloud-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/LOG=install.log' -Wait -PassThru
+          # WaitForExit on the setup process only: -Wait would also wait for AllCloud.exe started by setup
+          $p = Start-Process dist/AllCloud-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/LOG=install.log' -PassThru
+          if (-not $p.WaitForExit(600000)) { throw 'setup did not finish' }
           if ($p.ExitCode -ne 0) { Get-Content install.log -Tail 40; throw "setup exit code $($p.ExitCode)" }
           Get-Process AllCloud -ErrorAction SilentlyContinue | Stop-Process -Force
           $svc = Get-Service AllCloudEngine
@@ -194,7 +197,10 @@ jobs:
           $auth = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("$($info.user):$($info.pass)"))
           $st = Invoke-RestMethod -Method Post -Uri ($info.url.TrimEnd("/") + "/allcloud/status") -Headers @{Authorization=$auth} -ContentType 'application/json' -Body '{}'
           "service: $($svc.Status), engine version $($st.version), WinFsp: $(Test-Path 'C:\Program Files (x86)\WinFsp\bin\winfsp-x64.dll')"
-          $u = Start-Process "C:\Program Files\AllCloud\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES' -Wait -PassThru
+          Get-Process AllCloud -ErrorAction SilentlyContinue | Stop-Process -Force
+          $u = Start-Process "C:\Program Files\AllCloud\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES' -PassThru
+          $null = $u.WaitForExit(300000)
+          Start-Sleep 10
           if (Get-Service AllCloudEngine -ErrorAction SilentlyContinue) { throw 'service still registered after uninstall' }
           "uninstall exit code $($u.ExitCode)"
       - uses: actions/upload-artifact@v4
