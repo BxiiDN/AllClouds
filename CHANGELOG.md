@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2 – 2026-12-13
+
+- Fixed: drive capacity used the "free" value of the TeraBox quota API, which is not the remaining space. Free space is now total minus used for every provider, matching the Cloud accounts page and File Explorer.
+
 ## 0.1.1 – 2026-12-13
 
 - Drive cards show how much space AllCloud data uses and how much is taken by other files already in the cloud accounts (the free space Windows shows is the real free space of the accounts).
