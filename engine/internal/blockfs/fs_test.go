@@ -569,3 +569,33 @@ func TestPredictiveTrace(t *testing.T) {
 		t.Fatal("prefetched region was downloaded again")
 	}
 }
+
+func TestSmallFilesUseLittleRAM(t *testing.T) {
+	e := newEnv(t, 4<<20, 1)
+	defer e.close()
+	tun := e.fs.Tuning()
+	tun.WriteBackDelay = time.Hour // keep everything dirty
+	e.fs.SetTuning(tun)
+	for i := 0; i < 200; i++ {
+		fh, err := e.fs.Create(fmt.Sprintf("/f%d", i), 0644, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.fs.Write(fh, rnd(int64(i), 1000), 0)
+		e.fs.Release(fh)
+	}
+	if d := e.fs.DirtyBytes(); d > 200*growStep {
+		t.Fatalf("200 small files hold %d bytes of dirty RAM", d)
+	}
+	// growing a small file to a full block keeps content intact
+	fh, _ := e.fs.Open("/f7", 0, false)
+	big := rnd(99, 3<<20)
+	e.fs.Write(fh, big, 1000)
+	e.fs.Fsync(fh)
+	buf := make([]byte, 1000+len(big))
+	e.fs.Read(fh, buf, 0)
+	e.fs.Release(fh)
+	if !bytes.Equal(buf[:1000], rnd(7, 1000)) || !bytes.Equal(buf[1000:], big) {
+		t.Fatal("content wrong after buffer growth")
+	}
+}

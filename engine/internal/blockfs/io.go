@@ -64,7 +64,11 @@ func (f *FS) readNode(n *Node, p []byte, off int64, prefetch bool, traceKey stri
 		dst := p[:cnt]
 		n.mu.Lock()
 		if db, ok := n.dirty[idx]; ok {
-			copy(dst, db.data[boff:boff+cnt])
+			c := 0
+			if boff < int64(len(db.data)) {
+				c = copy(dst, db.data[boff:min(int64(len(db.data)), boff+cnt)])
+			}
+			clear(dst[c:])
 			n.mu.Unlock()
 		} else {
 			n.mu.Unlock()
@@ -354,71 +358,118 @@ func (f *FS) Write(fh uint64, p []byte, off int64) (int, error) {
 	return written, nil
 }
 
+// growStep is the granularity in which a dirty block buffer grows, so small
+// files only occupy (and count against the RAM limit with) what they use.
+const growStep = 64 << 10
+
+func extentFor(need, bs int64) int64 {
+	e := (need + growStep - 1) / growStep * growStep
+	return min(e, bs)
+}
+
 func (f *FS) writeBlock(n *Node, idx, boff int64, data []byte) error {
 	bs := f.layout.BlockSize
-	n.mu.Lock()
-	db, ok := n.dirty[idx]
-	n.mu.Unlock()
-	if !ok {
-		// reserve RAM first (may wait for uploads), never while holding n.mu
-		if err := f.reserveDirty(bs); err != nil {
-			return err
+	need := boff + int64(len(data))
+	for {
+		n.mu.Lock()
+		db := n.dirty[idx]
+		cur := int64(-1)
+		if db != nil {
+			cur = int64(len(db.data))
 		}
-		f.mu.RLock()
-		var ref BlockRef
-		if idx < int64(len(n.Blocks)) {
-			ref = n.Blocks[idx]
-		}
-		f.mu.RUnlock()
-		buf := make([]byte, bs)
-		needBase := !ref.IsHole() && !(boff == 0 && int64(len(data)) >= ref.ValidLen())
-		if needBase {
-			if err := f.readRef(ref, 0, buf[:ref.ValidLen()], false, 0, 0, ""); err != nil {
-				f.releaseDirty(bs)
+		n.mu.Unlock()
+
+		switch {
+		case db != nil && need <= cur:
+			n.mu.Lock()
+			if n.dirty[idx] != db || int64(len(db.data)) < need {
+				n.mu.Unlock()
+				continue
+			}
+			f.applyWrite(n, db, idx, boff, data)
+			return nil
+
+		case db != nil: // grow the buffer; reserve RAM without holding n.mu
+			ext := extentFor(need, bs)
+			delta := ext - cur
+			if err := f.reserveDirty(delta); err != nil {
 				return err
 			}
-		}
-		n.mu.Lock()
-		if n.dirty == nil {
-			n.dirty = map[int64]*dirtyBlock{}
-		}
-		if _, ok := n.dirty[idx]; !ok {
+			n.mu.Lock()
+			if n.dirty[idx] != db || int64(len(db.data)) != cur {
+				n.mu.Unlock()
+				f.releaseDirty(delta)
+				continue
+			}
+			nb := make([]byte, ext)
+			copy(nb, db.data)
+			db.data = nb
+			f.applyWrite(n, db, idx, boff, data)
+			return nil
+
+		default: // new dirty block
 			f.mu.RLock()
-			var cur BlockRef
+			var ref BlockRef
 			if idx < int64(len(n.Blocks)) {
-				cur = n.Blocks[idx]
+				ref = n.Blocks[idx]
 			}
 			f.mu.RUnlock()
-			if !sameRef(cur, ref) { // committed meanwhile: our base is stale
-				n.mu.Unlock()
-				f.releaseDirty(bs)
-				return f.writeBlock(n, idx, boff, data)
+			needBase := !ref.IsHole() && !(boff == 0 && need >= ref.ValidLen())
+			ext := need
+			if needBase {
+				ext = max(ext, ref.ValidLen())
 			}
-		}
-		if existing, ok := n.dirty[idx]; ok {
-			db = existing
-			f.releaseDirty(bs)
-		} else {
+			ext = extentFor(ext, bs)
+			if err := f.reserveDirty(ext); err != nil {
+				return err
+			}
+			buf := make([]byte, ext)
+			if needBase {
+				if err := f.readRef(ref, 0, buf[:ref.ValidLen()], false, 0, 0, ""); err != nil {
+					f.releaseDirty(ext)
+					return err
+				}
+			}
+			n.mu.Lock()
+			if n.dirty == nil {
+				n.dirty = map[int64]*dirtyBlock{}
+			}
+			if n.dirty[idx] != nil {
+				n.mu.Unlock()
+				f.releaseDirty(ext)
+				continue
+			}
+			f.mu.RLock()
+			var curRef BlockRef
+			if idx < int64(len(n.Blocks)) {
+				curRef = n.Blocks[idx]
+			}
+			f.mu.RUnlock()
+			if !sameRef(curRef, ref) { // committed meanwhile: our base is stale
+				n.mu.Unlock()
+				f.releaseDirty(ext)
+				continue
+			}
 			db = &dirtyBlock{data: buf, since: time.Now()}
 			n.dirty[idx] = db
 			f.dmu.Lock()
 			f.dirtyNodes[n] = struct{}{}
 			f.dmu.Unlock()
-		}
-	} else {
-		n.mu.Lock()
-		// the block may have been flushed and dropped between the two locks
-		if cur, still := n.dirty[idx]; !still || cur != db {
-			n.mu.Unlock()
-			return f.writeBlock(n, idx, boff, data)
+			f.applyWrite(n, db, idx, boff, data)
+			return nil
 		}
 	}
+}
+
+// applyWrite copies data into a dirty buffer and updates the file size.
+// Caller holds n.mu; it is released here.
+func (f *FS) applyWrite(n *Node, db *dirtyBlock, idx, boff int64, data []byte) {
 	copy(db.data[boff:], data)
 	db.ver++
 	if db.since.IsZero() {
 		db.since = time.Now()
 	}
-	end := idx*bs + boff + int64(len(data))
+	end := idx*f.layout.BlockSize + boff + int64(len(data))
 	f.mu.Lock()
 	if end > n.Size {
 		n.Size = end
@@ -426,7 +477,6 @@ func (f *FS) writeBlock(n *Node, idx, boff int64, data []byte) error {
 	n.Mtime = time.Now().UnixNano()
 	f.mu.Unlock()
 	n.mu.Unlock()
-	return nil
 }
 
 // reserveDirty blocks the writer while too much unsent data is in RAM.
@@ -565,7 +615,7 @@ func (f *FS) flushBlock(n *Node, idx int64) error {
 		l = 0
 	}
 	buf := make([]byte, l)
-	copy(buf, db.data[:l])
+	copy(buf, db.data)
 	n.mu.Unlock()
 
 	ref, err := f.storeBlock(buf)

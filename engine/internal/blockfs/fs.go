@@ -645,8 +645,9 @@ func (f *FS) truncateNode(n *Node, size int64) error {
 			delete(n.dirty, idx)
 			freed += int64(len(db.data))
 		} else if idx == nb-1 {
-			tail := size - idx*bs
-			clear(db.data[tail:])
+			if tail := size - idx*bs; tail < int64(len(db.data)) {
+				clear(db.data[tail:])
+			}
 			db.ver++
 		}
 	}

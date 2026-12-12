@@ -121,25 +121,40 @@ Step 'verify after remount' {
   Run-Probe verify 'probe-verify1.json'
   'all hashes match'
 }
-Step 'compile with a Go toolchain stored on the drive' {
+function Run-Timed($file, $argList, $seconds, $label) {
+  $p = Start-Process -FilePath $file -ArgumentList $argList -PassThru -NoNewWindow `
+       -RedirectStandardOutput (Join-Path $Work "$label.out.txt") -RedirectStandardError (Join-Path $Work "$label.err.txt")
+  if (-not $p.WaitForExit($seconds * 1000)) {
+    try { (Rc 'allcloud/debug/stacks').stacks | Set-Content (Join-Path $Work "stacks-$label.txt") } catch { "stack dump failed: $_" | Set-Content (Join-Path $Work "stacks-$label.txt") }
+    try { (Rc 'allcloud/status') | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $Work "status-$label.json") } catch { }
+    $p.Kill()
+    throw "$label did not finish within $seconds s (engine stacks saved)"
+  }
+  return $p.ExitCode
+}
+Step 'copy a Go toolchain (~15k files) onto the drive' {
   $goroot = (& go env GOROOT)
-  robocopy $goroot "$($Letter):\go" /E /MT:16 /NFL /NDL /NJH /NJS /NP | Out-Null
-  if ($LASTEXITCODE -ge 8) { throw "robocopy failed ($LASTEXITCODE)" }
+  $code = Run-Timed 'robocopy.exe' @("`"$goroot`"", "$($Letter):\go", '/E', '/MT:16', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/R:0') 1200 'robocopy'
+  if ($code -ge 8) { throw "robocopy failed ($code)" }
+  $n = (Get-ChildItem -Recurse -File "$($Letter):\go").Count
+  $s = (Rc 'allcloud/status').drives[0].stats
+  "$n files copied; dirty RAM $([math]::Round($s.dirtyBytes/1MB)) MiB, uploads running $($s.pendingUploads)"
+}
+Step 'compile with the toolchain stored on the drive' {
   New-Item -ItemType Directory -Force "$($Letter):\src\hello", "$($Letter):\gocache", "$($Letter):\gotmp" | Out-Null
   Set-Content "$($Letter):\src\hello\main.go" 'package main
 import "fmt"
 func main() { fmt.Println("hello from the cloud drive") }'
   Set-Content "$($Letter):\src\hello\go.mod" 'module hello'
-  $env:GOROOT = "$($Letter):\go"; $env:GOCACHE = "$($Letter):\gocache"; $env:GOTMPDIR = "$($Letter):\gotmp"
+  $env:GOROOT = "$($Letter):\go"; $env:GOCACHE = "$($Letter):\gocache"; $env:GOTMPDIR = "$($Letter):\gotmp"; $env:GOFLAGS = '-mod=mod'
   Push-Location "$($Letter):\src\hello"
   try {
-    & "$($Letter):\go\bin\go.exe" build -o "$($Letter):\src\hello\hello.exe" .
-    if ($LASTEXITCODE -ne 0) { throw 'go build failed' }
+    $code = Run-Timed "$($Letter):\go\bin\go.exe" @('build', '-o', "$($Letter):\src\hello\hello.exe", '.') 900 'gobuild'
+    if ($code -ne 0) { throw "go build failed: $(Get-Content (Join-Path $Work 'gobuild.err.txt') -Raw)" }
     $out = & "$($Letter):\src\hello\hello.exe"
-  } finally { Pop-Location; Remove-Item Env:GOROOT, Env:GOCACHE, Env:GOTMPDIR }
+  } finally { Pop-Location; Remove-Item Env:GOROOT, Env:GOCACHE, Env:GOTMPDIR, Env:GOFLAGS -ErrorAction SilentlyContinue }
   if ($out -ne 'hello from the cloud drive') { throw "unexpected output $out" }
-  $n = (Get-ChildItem -Recurse -File "$($Letter):\go").Count
-  "toolchain with $n files ran from the drive; built exe printed: $out"
+  "go.exe, compiler and linker ran from the drive; built exe printed: $out"
 }
 Step 'graceful engine shutdown' {
   Rc 'allcloud/shutdown' | Out-Null
