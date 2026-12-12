@@ -21,9 +21,38 @@ public partial class App : Application
     public static AppSettings Settings { get; private set; } = new();
     public static bool Exiting { get; private set; }
 
+    private static readonly object LogLock = new();
+
+    /// <summary>Appends a line to %LOCALAPPDATA%\AllCloud\logs\app.log (kept below 2 MB).</summary>
+    public static void Log(string text)
+    {
+        try
+        {
+            lock (LogLock)
+            {
+                var dir = Path.Combine(EngineClient.UserDataDir, "logs");
+                Directory.CreateDirectory(dir);
+                var file = Path.Combine(dir, "app.log");
+                if (File.Exists(file) && new FileInfo(file).Length > 2 * 1024 * 1024)
+                    File.Move(file, file + ".1", true);
+                File.AppendAllText(file, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {text}{Environment.NewLine}");
+            }
+        }
+        catch { }
+    }
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        // never close the app because of an unexpected error: log it and show it
+        DispatcherUnhandledException += (_, args) =>
+        {
+            Log("UI error: " + args.Exception);
+            args.Handled = true;
+            try { AllCloud.MainWindow.ShowError("Unexpected error: " + args.Exception.Message + " (details in logs\\app.log)"); } catch { }
+        };
+        TaskScheduler.UnobservedTaskException += (_, args) => { Log("task error: " + args.Exception); args.SetObserved(); };
+        AppDomain.CurrentDomain.UnhandledException += (_, args) => Log("fatal: " + args.ExceptionObject);
         _mutex = new Mutex(true, InstanceName, out bool first);
         if (!first)
         {

@@ -15,7 +15,7 @@ func inUse(letter string) bool {
 // FreeLetters lists unused letters D-Z.
 func FreeLetters() []string {
 	mask, _, _ := procGetLogicalDrives.Call()
-	var out []string
+	out := []string{}
 	for c := 'D'; c <= 'Z'; c++ {
 		if mask&(1<<uint(c-'A')) == 0 {
 			out = append(out, string(c))

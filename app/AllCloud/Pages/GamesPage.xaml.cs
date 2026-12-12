@@ -36,16 +36,27 @@ public partial class GamesPage : UserControl
 
     private DriveStatus? SelectedDrive => DriveBox.SelectedItem as DriveStatus;
 
-    private void Scan()
+    private bool _scanning;
+
+    /// <summary>Scans launchers off the UI thread (it touches the cloud drive and the registry).</summary>
+    private async void Scan()
     {
-        var letters = MainWindow.Last?.Drives.Where(d => d.IsMounted).Select(d => d.Letter).ToList() ?? new();
+        if (_scanning) return;
+        _scanning = true;
         try
         {
-            var games = GameScanner.Games(letters, App.Settings.CustomGames);
+            var letters = MainWindow.Last?.Drives.Where(d => d.IsMounted).Select(d => d.Letter).ToList() ?? new();
+            var custom = App.Settings.CustomGames.ToList();
+            var games = await System.Threading.Tasks.Task.Run(() => GameScanner.Games(letters, custom));
             GameList.ItemsSource = games;
             NoGames.Visibility = games.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
-        catch (Exception ex) { MainWindow.ShowError("Scanning games failed: " + ex.Message); }
+        catch (Exception ex)
+        {
+            App.Log("game scan: " + ex);
+            MainWindow.ShowError("Scanning games failed: " + ex.Message);
+        }
+        finally { _scanning = false; }
     }
 
     private void DriveBox_SelectionChanged(object sender, SelectionChangedEventArgs e) { }

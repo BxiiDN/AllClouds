@@ -437,7 +437,7 @@ func (m *Manager) Discover(ctx context.Context) []FoundDrive {
 			}
 		}
 	}
-	var out []FoundDrive
+	out := []FoundDrive{}
 	for id, accts := range found {
 		sort.Strings(accts)
 		fd := FoundDrive{ID: id, Accounts: accts}
@@ -778,7 +778,8 @@ var Version = "dev"
 // Status returns the current state.
 func (m *Manager) Status() Status {
 	s := m.Settings()
-	out := Status{Settings: s, Tuning: s.EffectiveTuning(), Version: Version, Time: time.Now().UnixMilli()}
+	out := Status{Settings: s, Tuning: s.EffectiveTuning(), Version: Version, Time: time.Now().UnixMilli(),
+		Accounts: []AccountStatus{}, Drives: []DriveStatus{}}
 	m.mu.Lock()
 	usage := map[string]blockfs.Usage{}
 	for _, a := range m.accounts {

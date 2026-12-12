@@ -42,4 +42,28 @@ foreach ($theme in 'Light', 'Dark') {
   }
 }
 Stop-Process -Id $engine.Id -Force
+$deadline = (Get-Date).AddSeconds(60); while (Test-Path 'X:\') { if ((Get-Date) -gt $deadline) { break }; Start-Sleep 1 }
+
+# ---- empty state: first start, no accounts and no drives, user clicks through the pages
+Remove-Item -Recurse -Force (Join-Path $data 'meta'), (Join-Path $data 'secrets') -ErrorAction SilentlyContinue
+@{ version = 1; accounts = @(); drives = @(); settings = @{ mode = 'balanced' } } | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 (Join-Path $data 'config.json')
+$appLog = Join-Path $data 'logs\app.log'
+Remove-Item $appLog -ErrorAction SilentlyContinue
+$engine = Start-Process (Join-Path $AppDir 'allcloud-engine.exe') -ArgumentList @('run', '--data', "`"$data`"") -PassThru -WindowStyle Hidden
+Start-Sleep 5
+$app = Start-Process (Join-Path $AppDir 'AllCloud.exe') -ArgumentList @('--selftest-pages', '--theme=Light') -PassThru
+$deadline = (Get-Date).AddSeconds(90)
+while (-not ((Test-Path $appLog) -and (Select-String -Path $appLog -Pattern 'selftest: done' -Quiet))) {
+  if ($app.HasExited) { throw "app closed while switching pages (exit code $($app.ExitCode)); log: $(Get-Content $appLog -Raw -ErrorAction SilentlyContinue)" }
+  if ((Get-Date) -gt $deadline) { throw "page self-test did not finish; log: $(Get-Content $appLog -Raw -ErrorAction SilentlyContinue)" }
+  Start-Sleep 1
+}
+Shot 'Empty-dashboard'
+$errors = Select-String -Path $appLog -Pattern 'error|handler|opening page' | Where-Object { $_.Line -notmatch 'selftest' }
+Get-Content $appLog
+if ($app.HasExited) { throw 'app closed' }
+if ($errors) { throw "errors logged while switching pages: $($errors -join '; ')" }
+'page self-test passed: all pages opened twice with no errors and the app is still running'
+Stop-Process -Id $app.Id -Force
+Stop-Process -Id $engine.Id -Force
 Get-ChildItem $Out

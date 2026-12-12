@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.ComponentModel;
 using System.Threading;
 using System.Threading.Tasks;
@@ -21,6 +22,17 @@ public partial class MainWindow : Window
     public static MainWindow? Instance { get; private set; }
     public static EngineStatus? Last { get; private set; }
     public static event Action<EngineStatus>? StatusUpdated;
+
+    /// <summary>Delivers a status update to every page; one failing page cannot break the others or the app.</summary>
+    private static void Publish(EngineStatus s)
+    {
+        if (StatusUpdated == null) return;
+        foreach (Action<EngineStatus> h in StatusUpdated.GetInvocationList())
+        {
+            try { h(s); }
+            catch (Exception ex) { App.Log($"status handler {h.Method.DeclaringType?.Name}: {ex}"); }
+        }
+    }
 
     public MainWindow()
     {
@@ -53,6 +65,7 @@ public partial class MainWindow : Window
             ConnectionText.Text = App.Engine.ServiceMode ? "Engine: Windows service" : "Engine: portable mode";
             _timer.Start();
             await PollAsync();
+            if (Environment.GetCommandLineArgs().Contains("--selftest-pages")) _ = SelfTestPagesAsync();
             _ = CheckUpdatesAsync();
         }
         catch (Exception ex)
@@ -70,14 +83,28 @@ public partial class MainWindow : Window
         {
             var s = await App.Engine.StatusAsync();
             Last = s;
-            StatusUpdated?.Invoke(s);
+            ConnectionText.Text = App.Engine.ServiceMode ? "Engine: Windows service" : "Engine: portable mode";
+            Publish(s);
         }
         catch (Exception ex)
         {
             ConnectionText.Text = "Engine not responding";
-            System.Diagnostics.Debug.WriteLine(ex);
+            App.Log("poll: " + ex);
         }
         finally { _polling = false; }
+    }
+
+    /// <summary>Test hook: visits every page while status updates arrive.</summary>
+    private async Task SelfTestPagesAsync()
+    {
+        for (int round = 0; round < 2; round++)
+            foreach (var key in new[] { "drives", "accounts", "games", "performance", "settings", "dashboard" })
+            {
+                SelectPage(key);
+                await Task.Delay(1500);
+                App.Log($"selftest: page {key} ok");
+            }
+        App.Log("selftest: done");
     }
 
     public static async Task RefreshAsync()
@@ -102,22 +129,30 @@ public partial class MainWindow : Window
     {
         if (Nav.SelectedItem is not ListBoxItem item) return;
         var key = (string)item.Tag;
-        if (!_pages.TryGetValue(key, out var page))
+        try
         {
-            page = key switch
+            if (!_pages.TryGetValue(key, out var page))
             {
-                "dashboard" => new DashboardPage(),
-                "drives" => new DrivesPage(),
-                "accounts" => new AccountsPage(),
-                "games" => new GamesPage(),
-                "performance" => new PerformancePage(),
-                _ => new SettingsPage(),
-            };
-            _pages[key] = page;
+                page = key switch
+                {
+                    "dashboard" => new DashboardPage(),
+                    "drives" => new DrivesPage(),
+                    "accounts" => new AccountsPage(),
+                    "games" => new GamesPage(),
+                    "performance" => new PerformancePage(),
+                    _ => new SettingsPage(),
+                };
+                _pages[key] = page;
+            }
+            Host.Content = page;
+            Scroller.ScrollToTop();
+            if (Last != null) Publish(Last);
         }
-        Host.Content = page;
-        Scroller.ScrollToTop();
-        if (Last != null) StatusUpdated?.Invoke(Last);
+        catch (Exception ex)
+        {
+            App.Log($"opening page {key}: {ex}");
+            ShowError($"The {item.Content} page could not be opened: {ex.Message}");
+        }
     }
 
     public static void ShowError(string message)

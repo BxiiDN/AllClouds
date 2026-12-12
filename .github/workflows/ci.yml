@@ -219,7 +219,7 @@ jobs:
             dist/SHA256SUMS.txt
 
   ui-screenshots:
-    name: UI screenshots (Windows)
+    name: UI screenshots + page self-test (Windows)
     runs-on: windows-latest
     needs: app-windows
     timeout-minutes: 20
@@ -267,7 +267,7 @@ jobs:
   release:
     name: Publish GitHub release
     runs-on: ubuntu-latest
-    needs: [app-windows, integration]
+    needs: [app-windows, integration, ui-screenshots]
     if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.release != ''
     steps:
       - uses: actions/checkout@v5

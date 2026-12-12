@@ -124,7 +124,14 @@ public sealed class EngineClient : IDisposable
     public async Task<EngineStatus> StatusAsync(CancellationToken ct = default)
     {
         var node = await CallAsync("allcloud/status", null, ct, TimeSpan.FromSeconds(20));
-        return node.Deserialize<EngineStatus>() ?? new EngineStatus();
+        var st = node.Deserialize<EngineStatus>() ?? new EngineStatus();
+        // the engine may send null for empty lists
+        st.Accounts ??= new();
+        st.Drives ??= new();
+        st.Settings ??= new();
+        st.Tuning ??= new();
+        foreach (var d in st.Drives) d.Accounts ??= new();
+        return st;
     }
 
     /// <summary>Stops a portable engine (safe unmount). The service keeps running.</summary>
