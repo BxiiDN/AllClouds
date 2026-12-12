@@ -117,7 +117,7 @@ jobs:
           Copy-Item "$env:RUNNER_TEMP\ac\*.json", "$env:RUNNER_TEMP\ac\*.txt", "$env:RUNNER_TEMP\ac\progress.log" report -ErrorAction SilentlyContinue
           Copy-Item "$env:RUNNER_TEMP\ac\data\logs\*" report -ErrorAction SilentlyContinue
           if (Test-Path report\report.json) { Get-Content report\report.json }
-          Get-ChildItem report\*.stderr.txt, report\stacks-*.txt -ErrorAction SilentlyContinue | ForEach-Object { "== $($_.Name)"; Get-Content $_ | Select-Object -First 400 }
+          Get-ChildItem report\*.stderr.txt, report\stacks-*.txt, report\engine-stderr-*.txt -ErrorAction SilentlyContinue | ForEach-Object { "== $($_.Name)"; Get-Content $_ | Select-Object -First 400 }
           if (Test-Path report\engine.log) { "== engine.log (tail)"; Get-Content report\engine.log -Tail 80 }
       - uses: actions/upload-artifact@v4
         if: always()

@@ -413,7 +413,7 @@ func (f *FS) Open(p string, flags int, truncate bool) (uint64, error) {
 	}
 	fh := f.newHandle(n, flags, p)
 	if !truncate {
-		f.tr.onOpen(f.handles[fh].traceKey)
+		f.tr.onOpen(traceKeyFor(p))
 	}
 	return fh, nil
 }

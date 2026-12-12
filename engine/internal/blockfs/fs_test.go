@@ -599,3 +599,55 @@ func TestSmallFilesUseLittleRAM(t *testing.T) {
 		t.Fatal("content wrong after buffer growth")
 	}
 }
+
+// Many threads creating, opening, reading, renaming and closing small files
+// at once (what robocopy /MT or a game launcher does).
+func TestConcurrentNamespaceStress(t *testing.T) {
+	e := newEnv(t, 1<<20, 2)
+	defer e.close()
+	e.fs.Mkdir("/d", 0755)
+	var wg sync.WaitGroup
+	for w := 0; w < 16; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			for i := 0; i < 150; i++ {
+				p := fmt.Sprintf("/d/w%d_%d.bin", w, i)
+				data := rnd(int64(w*1000+i), 100+i*37)
+				fh, err := e.fs.Create(p, 0644, 0)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				e.fs.Write(fh, data, 0)
+				e.fs.Flush(fh)
+				e.fs.Release(fh)
+				fh, err = e.fs.Open(p, 0, false)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				buf := make([]byte, len(data))
+				if _, err := e.fs.Read(fh, buf, 0); err != nil || !bytes.Equal(buf, data) {
+					t.Errorf("%s mismatch %v", p, err)
+				}
+				e.fs.Getattr(p)
+				e.fs.Release(fh)
+				if i%10 == 0 {
+					e.fs.ReadDir("/d")
+					e.fs.Utimens(p, -1, time.Now().UnixNano())
+					e.fs.Chflags(p, 0x20)
+				}
+				if i%7 == 0 {
+					if err := e.fs.Rename(p, p+".x"); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+		}(w)
+	}
+	wg.Wait()
+	if err := e.fs.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}

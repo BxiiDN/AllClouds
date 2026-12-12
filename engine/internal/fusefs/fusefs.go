@@ -5,6 +5,7 @@ package fusefs
 import (
 	"errors"
 	"hash/fnv"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -34,6 +35,15 @@ func New(b *blockfs.FS, logf func(string, ...any)) *FS {
 		logf = func(string, ...any) {}
 	}
 	return &FS{b: b, logf: logf}
+}
+
+// guard turns a panic inside a file system callback into EIO instead of
+// crashing the engine (which would drop the drive and RAM buffers).
+func (f *FS) guard(op string, rc *int) {
+	if r := recover(); r != nil {
+		f.logf("PANIC in %s: %v\n%s", op, r, debug.Stack())
+		*rc = -fuse.EIO
+	}
 }
 
 func errc(err error) int {
@@ -78,7 +88,8 @@ func fill(st *fuse.Stat_t, a blockfs.Attr) {
 const noFH = ^uint64(0)
 
 // Statfs reports the combined real capacity of the drive's accounts.
-func (f *FS) Statfs(path string, st *fuse.Statfs_t) int {
+func (f *FS) Statfs(path string, st *fuse.Statfs_t) (rc int) {
+	defer f.guard("Statfs", &rc)
 	s := f.b.Statfs()
 	const bs = 4096
 	total, free := s.Total, s.Free
@@ -91,7 +102,8 @@ func (f *FS) Statfs(path string, st *fuse.Statfs_t) int {
 }
 
 // Getattr implements fuse.
-func (f *FS) Getattr(path string, st *fuse.Stat_t, fh uint64) int {
+func (f *FS) Getattr(path string, st *fuse.Stat_t, fh uint64) (rc int) {
+	defer f.guard("Getattr", &rc)
 	var a blockfs.Attr
 	var err error
 	if fh != noFH {
@@ -110,7 +122,8 @@ func (f *FS) Getattr(path string, st *fuse.Stat_t, fh uint64) int {
 }
 
 // Getpath returns the stored case of a path.
-func (f *FS) Getpath(path string, fh uint64) (int, string) {
+func (f *FS) Getpath(path string, fh uint64) (rc int, s_ string) {
+	defer f.guard("Getpath", &rc)
 	p, err := f.b.CanonicalPath(path)
 	if err != nil {
 		return errc(err), ""
@@ -119,34 +132,54 @@ func (f *FS) Getpath(path string, fh uint64) (int, string) {
 }
 
 // Mkdir implements fuse.
-func (f *FS) Mkdir(path string, mode uint32) int { return errc(f.b.Mkdir(path, mode)) }
+func (f *FS) Mkdir(path string, mode uint32) (rc int) {
+	defer f.guard("Mkdir", &rc)
+	return errc(f.b.Mkdir(path, mode))
+}
 
 // Unlink implements fuse.
-func (f *FS) Unlink(path string) int { return errc(f.b.Unlink(path)) }
+func (f *FS) Unlink(path string) (rc int) {
+	defer f.guard("Unlink", &rc)
+	return errc(f.b.Unlink(path))
+}
 
 // Rmdir implements fuse.
-func (f *FS) Rmdir(path string) int { return errc(f.b.Rmdir(path)) }
+func (f *FS) Rmdir(path string) (rc int) {
+	defer f.guard("Rmdir", &rc)
+	return errc(f.b.Rmdir(path))
+}
 
 // Rename implements fuse.
-func (f *FS) Rename(oldpath, newpath string) int { return errc(f.b.Rename(oldpath, newpath)) }
+func (f *FS) Rename(oldpath, newpath string) (rc int) {
+	defer f.guard("Rename", &rc)
+	return errc(f.b.Rename(oldpath, newpath))
+}
 
 // Symlink implements fuse.
-func (f *FS) Symlink(target, newpath string) int { return errc(f.b.Symlink(target, newpath)) }
+func (f *FS) Symlink(target, newpath string) (rc int) {
+	defer f.guard("Symlink", &rc)
+	return errc(f.b.Symlink(target, newpath))
+}
 
 // Readlink implements fuse.
-func (f *FS) Readlink(path string) (int, string) {
+func (f *FS) Readlink(path string) (rc int, s_ string) {
+	defer f.guard("Readlink", &rc)
 	t, err := f.b.Readlink(path)
 	return errc(err), t
 }
 
 // Chmod implements fuse.
-func (f *FS) Chmod(path string, mode uint32) int { return errc(f.b.Chmod(path, mode)) }
+func (f *FS) Chmod(path string, mode uint32) (rc int) {
+	defer f.guard("Chmod", &rc)
+	return errc(f.b.Chmod(path, mode))
+}
 
 // Chown is accepted and ignored (ownership is mapped by WinFsp).
 func (f *FS) Chown(path string, uid, gid uint32) int { return 0 }
 
 // Utimens implements fuse.
-func (f *FS) Utimens(path string, tmsp []fuse.Timespec) int {
+func (f *FS) Utimens(path string, tmsp []fuse.Timespec) (rc int) {
+	defer f.guard("Utimens", &rc)
 	at, mt := int64(-1), int64(-1)
 	if len(tmsp) > 0 {
 		at = tmsp[0].Time().UnixNano()
@@ -158,10 +191,14 @@ func (f *FS) Utimens(path string, tmsp []fuse.Timespec) int {
 }
 
 // Chflags stores Windows file attributes.
-func (f *FS) Chflags(path string, flags uint32) int { return errc(f.b.Chflags(path, flags)) }
+func (f *FS) Chflags(path string, flags uint32) (rc int) {
+	defer f.guard("Chflags", &rc)
+	return errc(f.b.Chflags(path, flags))
+}
 
 // Setcrtime stores the creation time.
-func (f *FS) Setcrtime(path string, t fuse.Timespec) int {
+func (f *FS) Setcrtime(path string, t fuse.Timespec) (rc int) {
+	defer f.guard("Setcrtime", &rc)
 	return errc(f.b.Setcrtime(path, t.Time().UnixNano()))
 }
 
@@ -172,7 +209,8 @@ func (f *FS) Setchgtime(path string, t fuse.Timespec) int { return 0 }
 func (f *FS) Access(path string, mask uint32) int { return 0 }
 
 // Create implements fuse.
-func (f *FS) Create(path string, flags int, mode uint32) (int, uint64) {
+func (f *FS) Create(path string, flags int, mode uint32) (rc int, fh_ uint64) {
+	defer f.guard("Create", &rc)
 	fh, err := f.b.Create(path, mode, flags)
 	if err != nil {
 		return errc(err), noFH
@@ -181,7 +219,8 @@ func (f *FS) Create(path string, flags int, mode uint32) (int, uint64) {
 }
 
 // Open implements fuse.
-func (f *FS) Open(path string, flags int) (int, uint64) {
+func (f *FS) Open(path string, flags int) (rc int, fh_ uint64) {
+	defer f.guard("Open", &rc)
 	fh, err := f.b.Open(path, flags, flags&fuse.O_TRUNC != 0)
 	if err != nil {
 		return errc(err), noFH
@@ -190,7 +229,8 @@ func (f *FS) Open(path string, flags int) (int, uint64) {
 }
 
 // Truncate implements fuse.
-func (f *FS) Truncate(path string, size int64, fh uint64) int {
+func (f *FS) Truncate(path string, size int64, fh uint64) (rc int) {
+	defer f.guard("Truncate", &rc)
 	if fh != noFH {
 		if err := f.b.TruncateFH(fh, size); !errors.Is(err, blockfs.ErrBadFH) {
 			return errc(err)
@@ -200,7 +240,8 @@ func (f *FS) Truncate(path string, size int64, fh uint64) int {
 }
 
 // Read implements fuse.
-func (f *FS) Read(path string, buff []byte, ofst int64, fh uint64) int {
+func (f *FS) Read(path string, buff []byte, ofst int64, fh uint64) (rc int) {
+	defer f.guard("Read", &rc)
 	n, err := f.b.Read(fh, buff, ofst)
 	if err != nil {
 		f.logf("read %s: %v", path, err)
@@ -210,7 +251,8 @@ func (f *FS) Read(path string, buff []byte, ofst int64, fh uint64) int {
 }
 
 // Write implements fuse.
-func (f *FS) Write(path string, buff []byte, ofst int64, fh uint64) int {
+func (f *FS) Write(path string, buff []byte, ofst int64, fh uint64) (rc int) {
+	defer f.guard("Write", &rc)
 	n, err := f.b.Write(fh, buff, ofst)
 	if err != nil {
 		f.logf("write %s: %v", path, err)
@@ -220,16 +262,26 @@ func (f *FS) Write(path string, buff []byte, ofst int64, fh uint64) int {
 }
 
 // Flush starts the upload of the file's data (close is not blocked).
-func (f *FS) Flush(path string, fh uint64) int { return errc(f.b.Flush(fh)) }
+func (f *FS) Flush(path string, fh uint64) (rc int) {
+	defer f.guard("Flush", &rc)
+	return errc(f.b.Flush(fh))
+}
 
 // Release implements fuse.
-func (f *FS) Release(path string, fh uint64) int { return errc(f.b.Release(fh)) }
+func (f *FS) Release(path string, fh uint64) (rc int) {
+	defer f.guard("Release", &rc)
+	return errc(f.b.Release(fh))
+}
 
 // Fsync waits until the file's data is stored in the cloud.
-func (f *FS) Fsync(path string, datasync bool, fh uint64) int { return errc(f.b.Fsync(fh)) }
+func (f *FS) Fsync(path string, datasync bool, fh uint64) (rc int) {
+	defer f.guard("Fsync", &rc)
+	return errc(f.b.Fsync(fh))
+}
 
 // Opendir implements fuse.
-func (f *FS) Opendir(path string) (int, uint64) {
+func (f *FS) Opendir(path string) (rc int, fh_ uint64) {
+	defer f.guard("Opendir", &rc)
 	a, err := f.b.Getattr(path)
 	if err != nil {
 		return errc(err), noFH
@@ -241,7 +293,8 @@ func (f *FS) Opendir(path string) (int, uint64) {
 }
 
 // Readdir lists a directory with attributes (readdir-plus).
-func (f *FS) Readdir(path string, fill_ func(name string, stat *fuse.Stat_t, ofst int64) bool, ofst int64, fh uint64) int {
+func (f *FS) Readdir(path string, fill_ func(name string, stat *fuse.Stat_t, ofst int64) bool, ofst int64, fh uint64) (rc int) {
+	defer f.guard("Readdir", &rc)
 	ents, err := f.b.ReadDir(path)
 	if err != nil {
 		return errc(err)

@@ -193,9 +193,13 @@ if ($pm) {
       $_.'Process Name' -eq 'allcloud-engine.exe' -and
       ($_.Operation -eq 'WriteFile' -or $_.Operation -eq 'SetEndOfFileInformationFile' -or $_.Operation -eq 'SetAllocationInformationFile')
     }
+    # Allowed: stand-in cloud folders, the engine data directory, the drive itself,
+    # NTFS metadata files ($LogFile, $Mft, ...) that journal those writes, and the
+    # stderr capture file created by this test harness.
     $outside = $writes | Where-Object {
       $p = $_.Path.ToLowerInvariant()
-      -not ($allowed | Where-Object { $p.StartsWith($_) }) -and -not $p.StartsWith("$($Letter.ToLower()):\")
+      -not ($allowed | Where-Object { $p.StartsWith($_) }) -and -not $p.StartsWith("$($Letter.ToLower()):\") -and
+      -not ($p -match '^[a-z]:\\\$') -and -not ($p -like '*\engine-stderr-*.txt')
     }
     $report.procmonEngineWrites = ($writes | Measure-Object).Count
     $report.procmonOutside = @($outside | Select-Object -First 50 | ForEach-Object { "$($_.Operation) $($_.Path) $($_.Detail)" })
