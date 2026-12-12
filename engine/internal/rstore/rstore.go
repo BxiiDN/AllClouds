@@ -195,10 +195,12 @@ func (s *Store) Usage(ctx context.Context) (blockfs.Usage, error) {
 	if r.Used != nil {
 		u.Used = *r.Used
 	}
-	if r.Free != nil {
+	switch {
+	case u.Total > 0 && u.Used >= 0:
+		// capacity shown to Windows must match the account page: total - used
+		u.Free = max(u.Total-u.Used, 0)
+	case r.Free != nil:
 		u.Free = *r.Free
-	} else if u.Total >= 0 && u.Used >= 0 {
-		u.Free = u.Total - u.Used
 	}
 	return u, nil
 }

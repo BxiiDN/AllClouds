@@ -572,11 +572,13 @@ func (f *Fs) Move(ctx context.Context, src fs.Object, remote string) (fs.Object,
 
 // About reports the account quota.
 func (f *Fs) About(ctx context.Context) (*fs.Usage, error) {
+	// The "free" field of this endpoint is not the remaining space (it can
+	// be far smaller than total-used), so free space is derived from total
+	// and used, which match what the TeraBox website shows.
 	var resp struct {
 		Errno int   `json:"errno"`
 		Total int64 `json:"total"`
 		Used  int64 `json:"used"`
-		Free  int64 `json:"free"`
 	}
 	p := url.Values{}
 	p.Set("checkexpire", "1")
@@ -587,10 +589,7 @@ func (f *Fs) About(ctx context.Context) (*fs.Usage, error) {
 	if resp.Errno != 0 {
 		return nil, &apiError{Errno: resp.Errno, Path: "quota"}
 	}
-	free := resp.Free
-	if free == 0 && resp.Total > 0 {
-		free = resp.Total - resp.Used
-	}
+	free := max(resp.Total-resp.Used, 0)
 	return &fs.Usage{Total: fs.NewUsageValue(resp.Total), Used: fs.NewUsageValue(resp.Used), Free: fs.NewUsageValue(free)}, nil
 }
 
