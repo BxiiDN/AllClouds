@@ -26,6 +26,8 @@ jobs:
         with:
           go-version-file: engine/go.mod
           cache-dependency-path: engine/go.mod
+      - name: Install FUSE headers (cgofuse on Linux)
+        run: sudo apt-get update -q && sudo apt-get install -y -q libfuse-dev
       - name: Resolve modules
         run: go mod tidy
       - name: Commit go.sum
