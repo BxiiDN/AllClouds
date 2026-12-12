@@ -26,11 +26,11 @@ var (
 
 // Stats are live counters of a drive.
 type Stats struct {
-	BytesRead, BytesWritten                          atomic.Int64
-	BytesDownloaded, BytesUploaded, BytesPrefetched  atomic.Int64
-	Requests, Errors, ChecksumErrors, WriteStalls    atomic.Int64
+	BytesRead, BytesWritten                           atomic.Int64
+	BytesDownloaded, BytesUploaded, BytesPrefetched   atomic.Int64
+	Requests, Errors, ChecksumErrors, WriteStalls     atomic.Int64
 	DedupBlocks, DedupBytes, ZeroBlocks, PackedBlocks atomic.Int64
-	PendingUploads                                   atomic.Int64
+	PendingUploads                                    atomic.Int64
 
 	lmu sync.Mutex
 	lat map[string]time.Duration

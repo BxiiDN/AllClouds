@@ -224,7 +224,7 @@ func TestDedupAndZeroBlocks(t *testing.T) {
 	defer e.close()
 	data := rnd(7, 8<<20)
 	e.write("/a.pak", data)
-	e.write("/b.pak", data)                // identical content
+	e.write("/b.pak", data)                      // identical content
 	e.write("/sparse.img", make([]byte, 16<<20)) // all zeros
 	if err := e.fs.Sync(context.Background()); err != nil {
 		t.Fatal(err)

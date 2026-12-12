@@ -1,0 +1,61 @@
+<UserControl x:Class="AllCloud.Pages.AccountsPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel>
+        <TextBlock Text="Cloud accounts" Style="{StaticResource PageTitle}" />
+        <TextBlock Style="{StaticResource PageSubtitle}"
+                   Text="Sign in on the provider's own page. Sessions are stored encrypted with Windows DPAPI and refreshed automatically; you are not asked to sign in again while the session is valid." />
+
+        <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+            <Button x:Name="AddGoogle" Content="Add Google Drive" Style="{DynamicResource AccentButtonStyle}" Padding="16,7" Click="AddGoogle_Click" />
+            <Button x:Name="AddTeraBox" Content="Add TeraBox" Padding="16,7" Margin="8,0,0,0" Click="AddTeraBox_Click" />
+        </StackPanel>
+
+        <Border x:Name="Busy" Style="{StaticResource Card}" Visibility="Collapsed">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Cancel" Click="Cancel_Click" />
+                <StackPanel>
+                    <TextBlock x:Name="BusyText" FontWeight="SemiBold" />
+                    <TextBlock Style="{StaticResource Caption}" Text="Complete the sign-in in the browser window. AllCloud never sees your password." Margin="0,2,0,8" />
+                    <ProgressBar IsIndeterminate="True" Height="4" Width="240" HorizontalAlignment="Left" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <TextBlock x:Name="Empty" Style="{StaticResource Caption}" Text="No accounts yet." Visibility="Collapsed" />
+        <ItemsControl x:Name="List">
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <Border Style="{StaticResource Card}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="220" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Text="{Binding Label}" FontWeight="SemiBold" FontSize="15" />
+                                <TextBlock Style="{StaticResource Caption}">
+                                    <Run Text="{Binding ProviderName, Mode=OneWay}" /><Run Text=" · " /><Run Text="{Binding StatusText, Mode=OneWay}" /><Run Text=" · " /><Run Text="{Binding LatencyText, Mode=OneWay}" />
+                                </TextBlock>
+                                <TextBlock Text="{Binding Error}" Style="{StaticResource Caption}" Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="12,0">
+                                <ProgressBar Height="4" Maximum="100" Value="{Binding UsagePercent, Mode=OneWay}" />
+                                <TextBlock Text="{Binding UsageText}" Style="{StaticResource Caption}" Margin="0,6,0,0" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Content="Rename" Tag="{Binding}" Click="Rename_Click" />
+                                <Button Content="Remove" Tag="{Binding}" Click="Remove_Click" Margin="8,0,0,0" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
+        <TextBlock Text="What AllCloud stores" Style="{StaticResource SectionTitle}" />
+        <TextBlock Style="{StaticResource Caption}"
+                   Text="Google Drive: AllCloud requests only the drive.file permission, so it can see the files it creates and nothing else in your Drive. TeraBox: AllCloud keeps the session of the account you signed in with; it uses the same web endpoints as the TeraBox website. Data is written to a folder named AllCloud in each account." />
+    </StackPanel>
+</UserControl>

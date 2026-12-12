@@ -294,6 +294,9 @@ func verifyAll(dir, hashFile string) {
 		return "", json.Unmarshal(b, &hashes)
 	})
 	check("verify all files after remount", func() (string, error) {
+		if len(hashes) == 0 {
+			return "", fmt.Errorf("no reference hashes")
+		}
 		start := time.Now()
 		var total int64
 		for rel, want := range hashes {

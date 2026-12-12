@@ -78,13 +78,13 @@ type FS struct {
 	mu sync.RWMutex // protects st and all Node fields except mu/dirty
 	st *state
 
-	cache *ramCache
-	fl    flight
-	dlSem *semaphore
-	pfSem *semaphore
+	cache   *ramCache
+	fl      flight
+	dlSem   *semaphore
+	pfSem   *semaphore
 	pfTasks *semaphore
-	upSem *semaphore
-	pk    *packer
+	upSem   *semaphore
+	pk      *packer
 
 	ufMu      sync.Mutex
 	uploading map[[32]byte]*uploadCall

@@ -47,8 +47,8 @@ $config = @{
 $config | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 (Join-Path $data 'config.json')
 
 function Start-Engine {
-  $args = @('run', '--data', $data, '--addr', '127.0.0.1:47500', '--test-store', "t1=$c1", '--test-store', "t2=$c2")
-  $p = Start-Process -FilePath $Engine -ArgumentList $args -PassThru -WindowStyle Hidden `
+  $engineArgs = @('run', '--data', "`"$data`"", '--addr', '127.0.0.1:47500', '--test-store', "`"t1=$c1`"", '--test-store', "`"t2=$c2`"")
+  $p = Start-Process -FilePath $Engine -ArgumentList $engineArgs -PassThru -WindowStyle Hidden `
        -RedirectStandardError (Join-Path $Work "engine-stderr-$(Get-Random).txt")
   $deadline = (Get-Date).AddSeconds(120)
   while (-not (Test-Path "$($Letter):\")) {
@@ -78,11 +78,14 @@ if ($Procmon) {
   Start-Sleep 5
 }
 
-$engine = $null
-Step 'engine start + auto-mount' { $script:engine = Start-Engine; (Get-PSDrive $Letter).Root }
+$proc = $null
+Step 'engine start + auto-mount' { $script:proc = Start-Engine; (Get-PSDrive $Letter).Root }
 Step 'rc API requires authentication' {
-  try { Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:47500/allcloud/status' -ContentType 'application/json' -Body '{}'; throw 'unauthenticated request was accepted' }
-  catch { if ("$_" -match 'unauthenticated request was accepted') { throw } ; 'HTTP 401 without credentials' }
+  $code = 0
+  try { Invoke-WebRequest -Method Post -Uri 'http://127.0.0.1:47500/allcloud/status' -ContentType 'application/json' -Body '{}' -UseBasicParsing | Out-Null; $code = 200 }
+  catch { $code = [int]$_.Exception.Response.StatusCode }
+  if ($code -ne 401) { throw "expected HTTP 401 without credentials, got $code" }
+  'HTTP 401 without credentials'
 }
 Step 'volume reported to Windows' {
   $v = Get-Volume -DriveLetter $Letter -ErrorAction SilentlyContinue
@@ -134,18 +137,18 @@ Step 'verify after remount' {
 }
 Step 'graceful engine shutdown' {
   Rc 'allcloud/shutdown' | Out-Null
-  if (-not $script:engine.WaitForExit(300000)) { throw 'engine did not exit' }
+  if (-not $script:proc.WaitForExit(300000)) { throw 'engine did not exit' }
   Wait-Gone
-  "exit code $($script:engine.ExitCode)"
+  "exit code $($script:proc.ExitCode)"
 }
 Step 'restart engine and verify persisted data' {
-  $script:engine = Start-Engine
+  $script:proc = Start-Engine
   & $Probe verify "$($Letter):\probe" | Set-Content (Join-Path $Work 'probe-verify2.json')
   if ($LASTEXITCODE -ne 0) { throw 'verification after restart failed' }
   $out = & "$($Letter):\src\hello\hello.exe"
   "hashes match; exe on drive still runs: $out"
 }
-Step 'final shutdown' { Rc 'allcloud/shutdown' | Out-Null; $null = $script:engine.WaitForExit(300000); Wait-Gone; 'ok' }
+Step 'final shutdown' { Rc 'allcloud/shutdown' | Out-Null; $null = $script:proc.WaitForExit(300000); Wait-Gone; 'ok' }
 
 # ---------------------------------------------------------------- disk audit
 function DirSize($p) { (Get-ChildItem -Recurse -File -Force $p -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum }
@@ -176,6 +179,8 @@ if ($pm) {
     }
     $report.procmonEngineWrites = ($writes | Measure-Object).Count
     $report.procmonOutside = @($outside | Select-Object -First 50 | ForEach-Object { "$($_.Operation) $($_.Path) $($_.Detail)" })
+    $inCloud = ($writes | Where-Object { $_.Path.ToLowerInvariant().StartsWith($c1.ToLowerInvariant()) -or $_.Path.ToLowerInvariant().StartsWith($c2.ToLowerInvariant()) } | Measure-Object).Count
+    if ($inCloud -eq 0) { throw 'trace contains no engine writes to the stand-in cloud folders; capture did not work' }
     if (($outside | Measure-Object).Count -gt 0) { throw "engine wrote outside the allowed folders: $($report.procmonOutside -join '; ')" }
     "$($report.procmonEngineWrites) write operations by the engine, all inside stand-in cloud / metadata folders"
   }

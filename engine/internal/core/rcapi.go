@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 
+	"github.com/rclone/rclone/fs/config/configmap"
 	"github.com/rclone/rclone/fs/rc"
 )
 
@@ -54,6 +57,18 @@ func RegisterRC(m *Manager, shutdown func()) {
 		for _, k := range []string{"token", "cookie", "client_id", "client_secret"} {
 			if v := optString(in, k); v != "" {
 				params[k] = v
+			}
+		}
+		// output of "allcloud-engine authorize drive": an encoded config blob
+		if blob := optString(in, "authblob"); blob != "" {
+			m := configmap.Simple{}
+			if err := m.Decode(strings.TrimSpace(blob)); err != nil {
+				return nil, fmt.Errorf("invalid sign-in result: %w", err)
+			}
+			for _, k := range []string{"token", "client_id", "client_secret"} {
+				if m[k] != "" {
+					params[k] = m[k]
+				}
 			}
 		}
 		a, err := m.AddAccount(provider, optString(in, "label"), params)

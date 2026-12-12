@@ -1,0 +1,16 @@
+<Window x:Class="AllCloud.TeraBoxSignInWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+        Title="Sign in to TeraBox" Width="980" Height="760" WindowStartupLocation="CenterOwner">
+    <DockPanel>
+        <Border DockPanel.Dock="Top" Padding="16,10" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="0,0,0,1">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Cancel" Click="Cancel_Click" />
+                <TextBlock x:Name="Hint" VerticalAlignment="Center" TextWrapping="Wrap"
+                           Text="Sign in on the official TeraBox page. Complete any verification shown there. AllCloud continues automatically once you are signed in." />
+            </DockPanel>
+        </Border>
+        <wv2:WebView2 x:Name="Web" />
+    </DockPanel>
+</Window>

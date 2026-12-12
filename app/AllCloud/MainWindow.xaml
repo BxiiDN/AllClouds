@@ -1,0 +1,50 @@
+<Window x:Class="AllCloud.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="AllCloud" Width="1120" Height="740" MinWidth="880" MinHeight="560"
+        WindowStartupLocation="CenterScreen" Icon="pack://application:,,,/Assets/logo-64.png">
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="232" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- navigation -->
+        <DockPanel Grid.Column="0" Margin="12,16,8,12">
+            <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="8,0,0,20">
+                <Image Source="pack://application:,,,/Assets/logo-64.png" Width="28" Height="28" />
+                <TextBlock Text="AllCloud" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" Margin="10,0,0,0" />
+            </StackPanel>
+            <StackPanel DockPanel.Dock="Bottom" Margin="8,0,0,0">
+                <TextBlock x:Name="ConnectionText" Style="{StaticResource Caption}" Text="Connecting to engine…" />
+                <TextBlock x:Name="VersionText" Style="{StaticResource Caption}" Margin="0,2,0,0" />
+            </StackPanel>
+            <ListBox x:Name="Nav" BorderThickness="0" Background="Transparent" SelectionChanged="Nav_SelectionChanged">
+                <ListBoxItem Tag="dashboard" Padding="12,9">Dashboard</ListBoxItem>
+                <ListBoxItem Tag="drives" Padding="12,9">Drives</ListBoxItem>
+                <ListBoxItem Tag="accounts" Padding="12,9">Cloud accounts</ListBoxItem>
+                <ListBoxItem Tag="games" Padding="12,9">Game library</ListBoxItem>
+                <ListBoxItem Tag="performance" Padding="12,9">Performance</ListBoxItem>
+                <ListBoxItem Tag="settings" Padding="12,9">Settings</ListBoxItem>
+            </ListBox>
+        </DockPanel>
+
+        <!-- content -->
+        <Border Grid.Column="1" Background="{DynamicResource LayerFillColorDefaultBrush}"
+                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1,1,0,0" CornerRadius="8,0,0,0">
+            <Grid>
+                <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Auto" Padding="36,28,36,28">
+                    <ContentControl x:Name="Host" />
+                </ScrollViewer>
+                <Border x:Name="ErrorBar" Visibility="Collapsed" VerticalAlignment="Bottom" Margin="24" Padding="14,10"
+                        CornerRadius="6" Background="{DynamicResource SystemFillColorCriticalBackgroundBrush}"
+                        BorderBrush="{DynamicResource SystemFillColorCriticalBrush}" BorderThickness="1">
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Content="Dismiss" Click="DismissError_Click" Margin="12,0,0,0" />
+                        <TextBlock x:Name="ErrorText" TextWrapping="Wrap" VerticalAlignment="Center" />
+                    </DockPanel>
+                </Border>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

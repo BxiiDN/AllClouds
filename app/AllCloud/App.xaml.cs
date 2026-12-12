@@ -1,0 +1,99 @@
+using System;
+using System.IO;
+using System.IO.Pipes;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using AllCloud.Services;
+
+namespace AllCloud;
+
+public partial class App : Application
+{
+    private const string InstanceName = "AllCloud.App.SingleInstance";
+    private Mutex? _mutex;
+    private Tray? _tray;
+    private MainWindow? _window;
+    private CancellationTokenSource _cts = new();
+
+    public static EngineClient Engine { get; } = new();
+    public static AppSettings Settings { get; private set; } = new();
+    public static bool Exiting { get; private set; }
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+        _mutex = new Mutex(true, InstanceName, out bool first);
+        if (!first)
+        {
+            SignalFirstInstance();
+            Shutdown();
+            return;
+        }
+        Settings = AppSettings.Load();
+        ApplyTheme(Settings.Theme);
+        _ = ListenForActivation(_cts.Token);
+        _tray = new Tray(ShowMainWindow, ExitAsync);
+        _window = new MainWindow();
+        bool trayStart = e.Args.Contains("--tray") && Settings.StartMinimized;
+        if (!trayStart) _window.Show();
+        try { AllCloud.Services.Startup.Apply(Settings.StartWithWindows); } catch { }
+    }
+
+    public static void ApplyTheme(string theme)
+    {
+        Current.ThemeMode = theme switch
+        {
+            "Light" => ThemeMode.Light,
+            "Dark" => ThemeMode.Dark,
+            _ => ThemeMode.System,
+        };
+    }
+
+    public void ShowMainWindow()
+    {
+        if (_window == null) return;
+        if (!_window.IsVisible) _window.Show();
+        if (_window.WindowState == WindowState.Minimized) _window.WindowState = WindowState.Normal;
+        _window.Activate();
+    }
+
+    public async Task ExitAsync()
+    {
+        if (Exiting) return;
+        Exiting = true;
+        _cts.Cancel();
+        _tray?.ShowBusy("Unmounting drives safely…");
+        await Engine.StopPortableAsync();
+        _tray?.Dispose();
+        _window?.Close();
+        Shutdown();
+    }
+
+    private static void SignalFirstInstance()
+    {
+        try
+        {
+            using var c = new NamedPipeClientStream(".", InstanceName, PipeDirection.Out);
+            c.Connect(2000);
+            c.WriteByte(1);
+        }
+        catch { }
+    }
+
+    private async Task ListenForActivation(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                await using var s = new NamedPipeServerStream(InstanceName, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+                await s.WaitForConnectionAsync(ct);
+                Dispatcher.Invoke(ShowMainWindow);
+            }
+            catch (OperationCanceledException) { return; }
+            catch (IOException) { await Task.Delay(500, ct); }
+        }
+    }
+}

@@ -971,9 +971,9 @@ func (o *Object) SetModTime(context.Context, time.Time) error { return fs.ErrorC
 func (o *Object) ID() string { return strconv.FormatInt(o.fsID, 10) }
 
 var (
-	_ fs.Fs       = (*Fs)(nil)
-	_ fs.Mover    = (*Fs)(nil)
-	_ fs.Abouter  = (*Fs)(nil)
-	_ fs.Object   = (*Object)(nil)
-	_ fs.IDer     = (*Object)(nil)
+	_ fs.Fs      = (*Fs)(nil)
+	_ fs.Mover   = (*Fs)(nil)
+	_ fs.Abouter = (*Fs)(nil)
+	_ fs.Object  = (*Object)(nil)
+	_ fs.IDer    = (*Object)(nil)
 )
