@@ -3,6 +3,7 @@
 ## 0.1.3 – 2026-12-13
 
 - Fixed: Google Drive accounts went offline about an hour after start ("couldn't fetch token ... context canceled"). The connection kept a context that was cancelled right after connecting, so OAuth token refreshes failed. Accounts that go offline are now also reconnected with a fresh connection instead of retrying the broken one.
+- No more time limits during connection loss: reads wait until the cloud is reachable again instead of failing after ~16 s, and uploads retry until they succeed (also on other accounts of the drive). Only a full cloud or data that fails its checksum six times returns an error.
 
 ## 0.1.2 – 2026-12-13
 

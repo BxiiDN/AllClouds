@@ -49,6 +49,6 @@ This page lists what has been tested, how, and what has **not** been tested yet.
 | Steam / Epic / EA / Ubisoft / Battle.net / Rockstar / GOG: install, update, DLC, verify, play | needs the launchers, accounts and games |
 | Anti-cheat (EAC, BattlEye, Vanguard, …) | not tested; kernel anti-cheat may refuse a non-native volume |
 | FPS stability and stutter on the ASUS TUF Gaming A15 FA507RC (Ryzen 7 6800H, RTX 3050, 8 GB) | needs the laptop |
-| Behaviour when the Internet connection drops during a game | tested only at engine level (retries, account failover in unit tests) |
+| Behaviour when the Internet connection drops during a game | engine level: unit test simulates an outage longer than the old retry budget; reads and fsync wait and then succeed. Not yet tested during a real game |
 
 These rows will be updated as real-account testing is done.

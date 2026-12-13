@@ -651,3 +651,34 @@ func TestConcurrentNamespaceStress(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// While the connection is down reads and uploads wait; when it comes back
+// they complete without the application seeing an error.
+func TestOutageWaitsInsteadOfFailing(t *testing.T) {
+	e := newEnv(t, 1<<20, 1)
+	defer e.close()
+	data := rnd(21, 3<<20)
+	e.write("/g.pak", data)
+	if err := e.fs.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	e.dropCache()
+	e.stores[0].failGets.Store(true)
+	e.stores[0].failPuts.Store(true)
+	go func() {
+		time.Sleep(1500 * time.Millisecond) // longer than the old retry budget
+		e.stores[0].failGets.Store(false)
+		e.stores[0].failPuts.Store(false)
+	}()
+	if got := e.read("/g.pak"); !bytes.Equal(got, data) {
+		t.Fatal("content wrong after outage")
+	}
+	fh, _ := e.fs.Create("/new.bin", 0644, 0)
+	e.fs.Write(fh, rnd(22, 2<<20), 0)
+	e.stores[0].failPuts.Store(true)
+	go func() { time.Sleep(1500 * time.Millisecond); e.stores[0].failPuts.Store(false) }()
+	if err := e.fs.Fsync(fh); err != nil {
+		t.Fatalf("fsync failed during outage instead of waiting: %v", err)
+	}
+	e.fs.Release(fh)
+}

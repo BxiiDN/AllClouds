@@ -215,14 +215,21 @@ func (f *FS) downloadRun(obj *Object, ref BlockRef, a, b int64, calls []*flightC
 	defer sem.release()
 	off := ref.Off + a*PieceSize
 	length := (b-a)*PieceSize + pieceLen(ref, b)
+	// Network and provider errors are retried without limit (the read
+	// simply waits until the connection is back); only missing objects and
+	// repeated checksum mismatches, which retrying cannot fix, end the read.
 	var lastErr error
-	for attempt := 0; attempt < 6; attempt++ {
+	corrupt := 0
+	for attempt := 0; corrupt < 6; attempt++ {
 		if attempt > 0 {
 			select {
 			case <-time.After(backoff(attempt)):
 			case <-f.ctx.Done():
 				return ErrClosed
 			}
+		}
+		if attempt > 0 && attempt%10 == 0 {
+			f.logf("blockfs: still waiting for %s (attempt %d): %v", obj.Store, attempt, lastErr)
 		}
 		start := time.Now()
 		ctx, cancel := context.WithTimeout(f.ctx, 2*time.Minute)
@@ -241,6 +248,7 @@ func (f *FS) downloadRun(obj *Object, ref BlockRef, a, b int64, calls []*flightC
 		f.stats.Requests.Add(1)
 		if int64(len(data)) != length {
 			lastErr = fmt.Errorf("short read %d of %d", len(data), length)
+			corrupt++
 			continue
 		}
 		okAll := true
@@ -258,6 +266,7 @@ func (f *FS) downloadRun(obj *Object, ref BlockRef, a, b int64, calls []*flightC
 		if !okAll {
 			f.stats.ChecksumErrors.Add(1)
 			lastErr = errors.New("checksum mismatch")
+			corrupt++
 			continue
 		}
 		for i := a; i <= b; i++ {
@@ -795,14 +804,19 @@ func (f *FS) uploadObject(data []byte) (uint64, error) {
 	f.stats.PendingUploads.Add(1)
 	defer f.stats.PendingUploads.Add(-1)
 	key := f.newObjectKey()
+	// Upload errors are retried without limit (on other accounts too) until
+	// the connection is back; only "all accounts are full" ends the upload.
 	var lastErr error
-	for attempt := 0; attempt < 8; attempt++ {
+	for attempt := 0; ; attempt++ {
 		if attempt > 0 {
 			select {
 			case <-time.After(backoff(attempt)):
 			case <-f.ctx.Done():
 				return 0, ErrClosed
 			}
+		}
+		if attempt > 0 && attempt%10 == 0 {
+			f.logf("blockfs: upload still waiting (attempt %d): %v", attempt, lastErr)
 		}
 		store, err := f.pool.Pick(int64(len(data)))
 		if err != nil {
@@ -837,7 +851,6 @@ func (f *FS) uploadObject(data []byte) (uint64, error) {
 		}
 		return id, nil
 	}
-	return 0, fmt.Errorf("%w: %v", ErrIO, lastErr)
 }
 
 // ---------------------------------------------------------------------------
