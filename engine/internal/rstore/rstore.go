@@ -23,7 +23,9 @@ import (
 // Store is one cloud account.
 type Store struct {
 	id string
-	f  fs.Fs
+
+	fmu sync.RWMutex
+	f   fs.Fs
 
 	mu   sync.RWMutex
 	objs map[string]fs.Object
@@ -39,14 +41,29 @@ func New(id string, f fs.Fs) *Store {
 func (s *Store) ID() string { return s.id }
 
 // Fs returns the underlying rclone Fs.
-func (s *Store) Fs() fs.Fs { return s.f }
+func (s *Store) Fs() fs.Fs {
+	s.fmu.RLock()
+	defer s.fmu.RUnlock()
+	return s.f
+}
+
+// SetFs replaces the rclone Fs after a reconnect. Cached object handles
+// belong to the old Fs and are dropped.
+func (s *Store) SetFs(f fs.Fs) {
+	s.fmu.Lock()
+	s.f = f
+	s.fmu.Unlock()
+	s.mu.Lock()
+	s.objs = map[string]fs.Object{}
+	s.mu.Unlock()
+}
 
 // Put implements blockfs.Store.
 func (s *Store) Put(ctx context.Context, key string, data []byte) error {
 	if err := wait(ctx, &upLimiter, int64(len(data))); err != nil {
 		return err
 	}
-	info := object.NewStaticObjectInfo(key, time.Now(), int64(len(data)), true, nil, s.f)
+	info := object.NewStaticObjectInfo(key, time.Now(), int64(len(data)), true, nil, s.Fs())
 	s.mu.RLock()
 	old := s.objs[key]
 	s.mu.RUnlock()
@@ -56,7 +73,7 @@ func (s *Store) Put(ctx context.Context, key string, data []byte) error {
 		err = old.Update(ctx, bytes.NewReader(data), info)
 		o = old
 	} else {
-		o, err = s.f.Put(ctx, bytes.NewReader(data), info)
+		o, err = s.Fs().Put(ctx, bytes.NewReader(data), info)
 	}
 	if err != nil {
 		return err
@@ -77,7 +94,7 @@ func (s *Store) lookup(ctx context.Context, key string) (fs.Object, error) {
 	if o != nil {
 		return o, nil
 	}
-	o, err := s.f.NewObject(ctx, key)
+	o, err := s.Fs().NewObject(ctx, key)
 	if errors.Is(err, fs.ErrorObjectNotFound) || errors.Is(err, fs.ErrorDirNotFound) {
 		return nil, blockfs.ErrNotFound
 	}
@@ -153,7 +170,7 @@ func (s *Store) List(ctx context.Context, prefix string) ([]blockfs.ObjectInfo, 
 	dir = strings.TrimSuffix(dir, "/")
 	var out []blockfs.ObjectInfo
 	found := map[string]fs.Object{}
-	err := walk.ListR(ctx, s.f, dir, true, -1, walk.ListObjects, func(entries fs.DirEntries) error {
+	err := walk.ListR(ctx, s.Fs(), dir, true, -1, walk.ListObjects, func(entries fs.DirEntries) error {
 		for _, e := range entries {
 			o, ok := e.(fs.Object)
 			if !ok || !strings.HasPrefix(o.Remote(), prefix) {
@@ -181,7 +198,7 @@ func (s *Store) List(ctx context.Context, prefix string) ([]blockfs.ObjectInfo, 
 // Usage implements blockfs.Store.
 func (s *Store) Usage(ctx context.Context) (blockfs.Usage, error) {
 	u := blockfs.Usage{Total: -1, Used: -1, Free: -1}
-	about := s.f.Features().About
+	about := s.Fs().Features().About
 	if about == nil {
 		return u, errors.New("provider does not report capacity")
 	}
@@ -214,7 +231,7 @@ func (s *Store) Warm(ctx context.Context, driveID string) (int, error) {
 
 // DriveIDs lists the AllCloud drive folders present in the account.
 func (s *Store) DriveIDs(ctx context.Context) ([]string, error) {
-	entries, err := s.f.List(ctx, "allcloud")
+	entries, err := s.Fs().List(ctx, "allcloud")
 	if errors.Is(err, fs.ErrorDirNotFound) {
 		return nil, nil
 	}

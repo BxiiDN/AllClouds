@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3 – 2026-12-13
+
+- Fixed: Google Drive accounts went offline about an hour after start ("couldn't fetch token ... context canceled"). The connection kept a context that was cancelled right after connecting, so OAuth token refreshes failed. Accounts that go offline are now also reconnected with a fresh connection instead of retrying the broken one.
+
 ## 0.1.2 – 2026-12-13
 
 - Fixed: drive capacity used the "free" value of the TeraBox quota API, which is not the remaining space. Free space is now total minus used for every provider, matching the Cloud accounts page and File Explorer.

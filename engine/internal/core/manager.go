@@ -146,14 +146,31 @@ func (m *Manager) connect(id string) error {
 	if a == nil {
 		return errors.New("unknown account")
 	}
-	ctx, cancel := context.WithTimeout(m.ctx, 2*time.Minute)
-	defer cancel()
+	remote := section(id) + ":" + RootFolder
+	if dir, ok := m.opt.TestStores[id]; ok {
+		remote = filepath.ToSlash(dir)
+	}
+	// Backends keep the context given to NewFs for later work such as OAuth
+	// token refreshes, so it must live as long as the engine, not just as
+	// long as this call. The time limit is applied by waiting instead.
+	type result struct {
+		f   fs.Fs
+		err error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		f, err := fs.NewFs(m.ctx, remote)
+		ch <- result{f, err}
+	}()
 	var f fs.Fs
 	var err error
-	if dir, ok := m.opt.TestStores[id]; ok {
-		f, err = fs.NewFs(ctx, filepath.ToSlash(dir))
-	} else {
-		f, err = fs.NewFs(ctx, section(id)+":"+RootFolder)
+	select {
+	case r := <-ch:
+		f, err = r.f, r.err
+	case <-time.After(2 * time.Minute):
+		err = errors.New("connecting timed out")
+	case <-m.ctx.Done():
+		err = m.ctx.Err()
 	}
 	if errors.Is(err, fs.ErrorIsFile) {
 		err = fmt.Errorf("%s is a file in this account, not a folder", RootFolder)
@@ -168,6 +185,8 @@ func (m *Manager) connect(id string) error {
 	}
 	if a.store == nil {
 		a.store = rstore.New(id, f)
+	} else {
+		a.store.SetFs(f) // mounted drives keep the same store and get the new connection
 	}
 	a.status, a.err = "online", ""
 	return nil
@@ -231,6 +250,25 @@ func (m *Manager) probe(id string) {
 	a.checked = time.Now()
 	if err != nil {
 		a.status, a.err = "offline", redact(err.Error())
+		m.mu.Unlock()
+		// rebuild the connection (fresh token source, new HTTP client); if
+		// the network is still down the old connection is kept
+		if m.connect(id) == nil {
+			cctx, ccancel := context.WithTimeout(m.ctx, 30*time.Second)
+			u2, err2 := a.store.Usage(cctx)
+			ccancel()
+			m.mu.Lock()
+			if err2 == nil {
+				a.status, a.err, a.usage = "online", "", u2
+			} else {
+				a.status, a.err = "offline", redact(err2.Error())
+			}
+			return
+		}
+		m.mu.Lock()
+		if a.status == "error" {
+			a.status = "offline"
+		}
 		return
 	}
 	a.status, a.err, a.usage = "online", "", u
