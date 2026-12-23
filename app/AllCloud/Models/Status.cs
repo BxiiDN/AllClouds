@@ -59,6 +59,10 @@ public sealed class AccountStatus
     [JsonPropertyName("used")] public long Used { get; set; }
     [JsonPropertyName("free")] public long Free { get; set; }
     [JsonPropertyName("latencyMs")] public double LatencyMs { get; set; }
+    [JsonPropertyName("existingFiles")] public bool ExistingFiles { get; set; } = true;
+
+    public string FilesHint => ExistingFiles ? "" :
+        "Existing Google Drive files are not shown yet: AllCloud was signed in with limited access. Click Sign in again to show them in Cloud Files.";
 
     public string ProviderName => Provider switch { "drive" => "Google Drive", "terabox" => "TeraBox", _ => Provider };
     public string UsageText => Total > 0 ? $"{Format.Bytes(Used)} of {Format.Bytes(Total)}" : "Capacity unknown";

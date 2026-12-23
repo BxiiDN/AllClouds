@@ -4,7 +4,7 @@
     <StackPanel>
         <TextBlock Text="Drives" Style="{StaticResource PageTitle}" />
         <TextBlock Style="{StaticResource PageSubtitle}"
-                   Text="A Cloud SSD drive combines the capacity of one or more accounts into a Windows drive letter. File data lives only in the cloud; this PC keeps a small metadata journal and a RAM buffer." />
+                   Text="A Cloud SSD drive combines the capacity of one or more accounts into a Windows drive letter. File data lives only in the cloud; this PC keeps a small metadata journal and a RAM buffer. The files already in the accounts are in the drive's Cloud Files folder." />
 
         <Border Style="{StaticResource Card}">
             <StackPanel>

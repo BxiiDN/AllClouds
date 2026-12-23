@@ -39,12 +39,14 @@
                                     <Run Text="{Binding ProviderName, Mode=OneWay}" /><Run Text=" · " /><Run Text="{Binding StatusText, Mode=OneWay}" /><Run Text=" · " /><Run Text="{Binding LatencyText, Mode=OneWay}" />
                                 </TextBlock>
                                 <TextBlock Text="{Binding Error}" Style="{StaticResource Caption}" Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
+                                <TextBlock Text="{Binding FilesHint}" Style="{StaticResource Caption}" Foreground="{DynamicResource SystemFillColorCautionBrush}" />
                             </StackPanel>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="12,0">
                                 <ProgressBar Height="4" Maximum="100" Value="{Binding UsagePercent, Mode=OneWay}" />
                                 <TextBlock Text="{Binding UsageText}" Style="{StaticResource Caption}" Margin="0,6,0,0" />
                             </StackPanel>
                             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Content="Sign in again" Tag="{Binding}" Click="Reauth_Click" Margin="0,0,8,0" />
                                 <Button Content="Rename" Tag="{Binding}" Click="Rename_Click" />
                                 <Button Content="Remove" Tag="{Binding}" Click="Remove_Click" Margin="8,0,0,0" />
                             </StackPanel>
@@ -56,6 +58,6 @@
 
         <TextBlock Text="What AllCloud stores" Style="{StaticResource SectionTitle}" />
         <TextBlock Style="{StaticResource Caption}"
-                   Text="Google Drive: AllCloud requests only the drive.file permission, so it can see the files it creates and nothing else in your Drive. TeraBox: AllCloud keeps the session of the account you signed in with; it uses the same web endpoints as the TeraBox website. Data is written to a folder named AllCloud in each account." />
+                   Text="Drive data is stored in a folder named AllCloud in each account. The files you already had in an account appear on every drive that uses it, in the folder Cloud Files (for example X:\Cloud Files\TeraBox); they are read straight from the cloud. Google Drive asks for access to your Drive files so they can be shown there. TeraBox: AllCloud keeps the session of the account you signed in with and uses the same web endpoints as the TeraBox website." />
     </StackPanel>
 </UserControl>

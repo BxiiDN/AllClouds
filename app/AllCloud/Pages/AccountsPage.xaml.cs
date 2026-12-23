@@ -65,6 +65,33 @@ public partial class AccountsPage : UserControl
 
     private void Cancel_Click(object sender, RoutedEventArgs e) => _cts?.Cancel();
 
+    private async void Reauth_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as Button)?.Tag is not AccountStatus a) return;
+        if (a.Provider == "drive")
+        {
+            _cts = new CancellationTokenSource();
+            SetBusy($"Waiting for Google sign-in for {a.Label}…");
+            try
+            {
+                var blob = await GoogleSignIn.AuthorizeAsync(App.Settings.GoogleClientId, App.Settings.GoogleClientSecret, _cts.Token);
+                SetBusy("Checking the account…");
+                await MainWindow.RunAsync(() => App.Engine.CallAsync("allcloud/account/reauth", new { id = a.Id, authblob = blob }));
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { MainWindow.ShowError(ex.Message); }
+            finally { SetBusy(null); }
+        }
+        else if (a.Provider == "terabox")
+        {
+            var w = new TeraBoxSignInWindow { Owner = Window.GetWindow(this) };
+            if (w.ShowDialog() != true || string.IsNullOrEmpty(w.Cookie)) return;
+            SetBusy("Checking the TeraBox account…");
+            try { await MainWindow.RunAsync(() => App.Engine.CallAsync("allcloud/account/reauth", new { id = a.Id, cookie = w.Cookie })); }
+            finally { SetBusy(null); }
+        }
+    }
+
     private async void Rename_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as Button)?.Tag is not AccountStatus a) return;

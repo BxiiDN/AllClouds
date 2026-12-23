@@ -36,7 +36,12 @@ $failed = $false
 $data = Join-Path $Work 'data'
 $c1 = Join-Path $Work 'cloud1'
 $c2 = Join-Path $Work 'cloud2'
-New-Item -ItemType Directory -Force $data, $c1, $c2 | Out-Null
+$r1 = Join-Path $Work 'account1-root'   # stands in for the whole account (files uploaded elsewhere)
+New-Item -ItemType Directory -Force $data, $c1, $c2, (Join-Path $r1 'Photos'), (Join-Path $r1 'AllCloud') | Out-Null
+$existing = New-Object byte[] (12MB); (New-Object Random 7).NextBytes($existing)
+[IO.File]::WriteAllBytes((Join-Path $r1 'Photos\Beach.jpg'), $existing)
+Set-Content (Join-Path $r1 'readme.txt') 'uploaded with the provider website'
+function Hash($p) { (Get-FileHash $p -Algorithm SHA256).Hash }
 
 $config = @{
   version = 1
@@ -49,7 +54,7 @@ $config = @{
 $config | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 (Join-Path $data 'config.json')
 
 function Start-Engine {
-  $engineArgs = @('run', '--data', "`"$data`"", '--addr', '127.0.0.1:47500', '--test-store', "`"t1=$c1`"", '--test-store', "`"t2=$c2`"")
+  $engineArgs = @('run', '--data', "`"$data`"", '--addr', '127.0.0.1:47500', '--test-store', "`"t1=$c1`"", '--test-store', "`"t2=$c2`"", '--test-cloud-files', "`"t1=$r1`"")
   $p = Start-Process -FilePath $Engine -ArgumentList $engineArgs -PassThru -WindowStyle Hidden `
        -RedirectStandardError (Join-Path $Work "engine-stderr-$(Get-Random).txt")
   $deadline = (Get-Date).AddSeconds(120)
@@ -103,6 +108,29 @@ Step 'volume reported to Windows' {
 Step 'fsprobe write (random I/O, locks, mmap, exe)' {
   Run-Probe write 'probe-write.json'
   'all probe checks passed'
+}
+Step 'Cloud Files: existing account files are visible and readable' {
+  $root = "$($Letter):\Cloud Files"
+  $deadline = (Get-Date).AddSeconds(30)
+  while (-not (Test-Path "$root\Test account 1\readme.txt")) { if ((Get-Date) -gt $deadline) { throw "existing files not shown: $(Get-ChildItem $root -Recurse -ErrorAction SilentlyContinue | ForEach-Object FullName)" }; Start-Sleep 1 }
+  $names = (Get-ChildItem $root).Name -join ', '
+  if (Test-Path "$root\Test account 1\AllCloud") { throw 'internal AllCloud folder is visible' }
+  if ((Hash "$root\test account 1\photos\beach.jpg") -ne (Hash (Join-Path $r1 'Photos\Beach.jpg'))) { throw 'content differs' }
+  "accounts: $names; 12 MiB existing file read with matching SHA-256 (case-insensitive path)"
+}
+Step 'Cloud Files: copy in, rename, delete' {
+  $root = "$($Letter):\Cloud Files\Test account 1"
+  $src = Join-Path $Work 'upload.bin'
+  $b = New-Object byte[] (80MB); (New-Object Random 9).NextBytes($b); [IO.File]::WriteAllBytes($src, $b)
+  New-Item -ItemType Directory "$root\Uploads" | Out-Null
+  Copy-Item $src "$root\Uploads\upload.bin"
+  if ((Hash (Join-Path $r1 'Uploads\upload.bin')) -ne (Hash $src)) { throw 'copied file differs in the account' }
+  Rename-Item "$root\Uploads\upload.bin" 'renamed.bin'
+  if (-not (Test-Path (Join-Path $r1 'Uploads\renamed.bin'))) { throw 'rename not applied in the account' }
+  Remove-Item "$root\Uploads\renamed.bin"
+  Remove-Item "$root\Uploads"
+  if (Test-Path (Join-Path $r1 'Uploads')) { throw 'delete not applied in the account' }
+  'copied 80 MiB into the account (hash matches), renamed and deleted it'
 }
 Step 'live statistics via rc' {
   $s = Rc 'allcloud/status'
