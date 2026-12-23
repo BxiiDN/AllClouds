@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/BxiiDN/AllClouds/engine/internal/blockfs"
+	"github.com/BxiiDN/AllClouds/engine/internal/cloudfiles"
 	"github.com/BxiiDN/AllClouds/engine/internal/fusefs"
 	"github.com/BxiiDN/AllClouds/engine/internal/rstore"
 	"github.com/rclone/rclone/fs"
@@ -32,11 +33,15 @@ type Options struct {
 	// TestStores maps account ids to local folders. Only used by the
 	// automated tests, where a local folder stands in for a cloud account.
 	TestStores map[string]string
+	// TestCloudFiles maps account ids to local folders standing in for the
+	// account root shown under \Cloud Files (automated tests only).
+	TestCloudFiles map[string]string
 }
 
 type accountRT struct {
 	cfg       AccountConfig
 	store     *rstore.Store
+	root      fs.Fs // the whole account, for \Cloud Files (nil until connected)
 	status    string
 	err       string
 	usage     blockfs.Usage
@@ -189,6 +194,40 @@ func (m *Manager) connect(id string) error {
 		a.store.SetFs(f) // mounted drives keep the same store and get the new connection
 	}
 	a.status, a.err = "online", ""
+	go m.connectRoot(id)
+	return nil
+}
+
+// connectRoot opens the account root used by \Cloud Files. Failures only
+// affect Cloud Files; the drive itself keeps working.
+func (m *Manager) connectRoot(id string) {
+	remote := section(id) + ":"
+	if dir, ok := m.opt.TestCloudFiles[id]; ok {
+		remote = filepath.ToSlash(dir)
+	} else if _, test := m.opt.TestStores[id]; test {
+		return
+	}
+	f, err := fs.NewFs(m.ctx, remote) // long-lived context: see connect
+	if errors.Is(err, fs.ErrorIsFile) {
+		err = nil
+	}
+	if err != nil {
+		logf("account %s: Cloud Files unavailable: %v", id, redact(err.Error()))
+		return
+	}
+	m.mu.Lock()
+	if a := m.accounts[id]; a != nil {
+		a.root = f
+	}
+	m.mu.Unlock()
+}
+
+func (m *Manager) rootOf(id string) fs.Fs {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if a := m.accounts[id]; a != nil {
+		return a.root
+	}
 	return nil
 }
 
@@ -306,7 +345,8 @@ func (m *Manager) AddAccount(provider, label string, params map[string]string) (
 			return AccountConfig{}, errors.New("missing OAuth token")
 		}
 		m.storage.SetValue(sec, "type", "drive")
-		m.storage.SetValue(sec, "scope", "drive.file")
+		// full Drive access, so \Cloud Files can show the files already in the account
+		m.storage.SetValue(sec, "scope", "drive")
 		m.storage.SetValue(sec, "token", params["token"])
 		if params["client_id"] != "" {
 			m.storage.SetValue(sec, "client_id", params["client_id"])
@@ -345,6 +385,45 @@ func (m *Manager) AddAccount(provider, label string, params map[string]string) (
 	err := m.cfg.save()
 	m.cfg.mu.Unlock()
 	return ac, err
+}
+
+// ReauthAccount replaces the sign-in of an existing account (for example to
+// grant access to its existing files). Drives using it keep working.
+func (m *Manager) ReauthAccount(id string, params map[string]string) error {
+	m.mu.Lock()
+	a := m.accounts[id]
+	m.mu.Unlock()
+	if a == nil {
+		return errors.New("unknown account")
+	}
+	sec := section(id)
+	switch a.cfg.Provider {
+	case ProviderDrive:
+		if params["token"] == "" {
+			return errors.New("missing OAuth token")
+		}
+		m.storage.SetValue(sec, "token", params["token"])
+		m.storage.SetValue(sec, "scope", "drive")
+		if params["client_id"] != "" {
+			m.storage.SetValue(sec, "client_id", params["client_id"])
+			m.storage.SetValue(sec, "client_secret", params["client_secret"])
+		}
+	case ProviderTeraBox:
+		if !strings.Contains(params["cookie"], "ndus=") {
+			return errors.New("TeraBox session cookie missing; please sign in again")
+		}
+		m.storage.SetValue(sec, "cookie", params["cookie"])
+	default:
+		return errors.New("this account cannot be signed in again")
+	}
+	if err := m.storage.Save(); err != nil {
+		return fmt.Errorf("saving credentials: %w", err)
+	}
+	if err := m.connect(id); err != nil {
+		return err
+	}
+	m.probe(id)
+	return nil
 }
 
 // RenameAccount changes the display label.
@@ -611,8 +690,9 @@ func (m *Manager) Mount(id string) error {
 	if err != nil {
 		return fail(err)
 	}
-	mnt, err := fusefs.Start(fusefs.New(b, func(f string, a ...any) { logf("[%s] "+f, append([]any{cfg.Letter}, a...)...) }),
-		cfg.Letter+":", fusefs.MountOptions(cfg.Name, cfg.ID))
+	fsys := fusefs.New(b, func(f string, a ...any) { logf("[%s] "+f, append([]any{cfg.Letter}, a...)...) })
+	fsys.SetCloudFiles(m.cloudFilesFor(cfg))
+	mnt, err := fusefs.Start(fsys, cfg.Letter+":", fusefs.MountOptions(cfg.Name, cfg.ID))
 	if err != nil {
 		_ = b.Close(context.Background())
 		return fail(err)
@@ -631,6 +711,28 @@ func (m *Manager) Mount(id string) error {
 		m.mu.Unlock()
 	}()
 	return nil
+}
+
+// cloudFilesFor builds the \Cloud Files tree of a drive: one folder per
+// account of the drive, showing the files already stored in that account.
+func (m *Manager) cloudFilesFor(cfg DriveConfig) *cloudfiles.FS {
+	m.mu.Lock()
+	var labels []string
+	for _, aid := range cfg.Accounts {
+		label := aid
+		if a := m.accounts[aid]; a != nil {
+			label = a.cfg.Label
+		}
+		labels = append(labels, label)
+	}
+	m.mu.Unlock()
+	names := cloudfiles.MakeNames(labels)
+	accts := make([]cloudfiles.Account, len(cfg.Accounts))
+	for i, aid := range cfg.Accounts {
+		aid := aid
+		accts[i] = cloudfiles.Account{Name: names[i], Root: func() fs.Fs { return m.rootOf(aid) }}
+	}
+	return cloudfiles.New(m.ctx, accts, func(f string, a ...any) { logf("[%s] "+f, append([]any{cfg.Letter}, a...)...) })
 }
 
 // Unmount detaches a drive and uploads every pending write. If the upload
@@ -787,6 +889,9 @@ type AccountStatus struct {
 	Used      int64   `json:"used"`
 	Free      int64   `json:"free"`
 	LatencyMs float64 `json:"latencyMs"`
+	// ExistingFiles is false for Google accounts signed in with the older
+	// drive.file permission, which cannot see files AllCloud did not create.
+	ExistingFiles bool `json:"existingFiles"`
 }
 
 // DriveStatus is reported to the UI.
@@ -821,8 +926,10 @@ func (m *Manager) Status() Status {
 	m.mu.Lock()
 	usage := map[string]blockfs.Usage{}
 	for _, a := range m.accounts {
+		scope, _ := m.storage.GetValue(section(a.cfg.ID), "scope")
 		out.Accounts = append(out.Accounts, AccountStatus{AccountConfig: a.cfg, Status: a.status, Error: a.err,
-			Total: a.usage.Total, Used: a.usage.Used, Free: a.usage.Free, LatencyMs: a.latencyMs})
+			Total: a.usage.Total, Used: a.usage.Used, Free: a.usage.Free, LatencyMs: a.latencyMs,
+			ExistingFiles: a.cfg.Provider != ProviderDrive || scope != "drive.file"})
 		usage[a.cfg.ID] = a.usage
 	}
 	type pending struct {

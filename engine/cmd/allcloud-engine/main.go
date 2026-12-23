@@ -80,8 +80,9 @@ func run(args []string) error {
 	fl := flag.NewFlagSet("run", flag.ExitOnError)
 	data := fl.String("data", defaultDataDir(), "data directory")
 	addr := fl.String("addr", "127.0.0.1:0", "rc API listen address (loopback only)")
-	var tests multiFlag
+	var tests, cloudTests multiFlag
 	fl.Var(&tests, "test-store", "ID=DIR: local folder standing in for a cloud account (tests only)")
+	fl.Var(&cloudTests, "test-cloud-files", "ID=DIR: local folder standing in for the account root under Cloud Files (tests only)")
 	_ = fl.Parse(args)
 	ts := map[string]string{}
 	for _, t := range tests {
@@ -89,8 +90,14 @@ func run(args []string) error {
 			ts[k] = v
 		}
 	}
+	tc := map[string]string{}
+	for _, t := range cloudTests {
+		if k, v, ok := strings.Cut(t, "="); ok {
+			tc[k] = v
+		}
+	}
 	stop := make(chan struct{}, 1)
-	if _, err := host.Start(host.Options{DataDir: *data, Addr: *addr, TestStores: ts}, version,
+	if _, err := host.Start(host.Options{DataDir: *data, Addr: *addr, TestStores: ts, TestCloudFiles: tc}, version,
 		func() { stop <- struct{}{} }); err != nil {
 		return err
 	}

@@ -33,9 +33,10 @@ import (
 
 // Options configure the engine.
 type Options struct {
-	DataDir    string            `json:"dataDir"`
-	Addr       string            `json:"addr"`       // default 127.0.0.1:0
-	TestStores map[string]string `json:"testStores"` // automated tests only
+	DataDir        string            `json:"dataDir"`
+	Addr           string            `json:"addr"`           // default 127.0.0.1:0
+	TestStores     map[string]string `json:"testStores"`     // automated tests only
+	TestCloudFiles map[string]string `json:"testCloudFiles"` // automated tests only
 }
 
 // Info tells the caller how to reach the local rc API.
@@ -94,7 +95,7 @@ func Start(o Options, version string, shutdownHook func()) (Info, error) {
 	ci.UserAgent = "AllCloud/" + version
 	fs.Logf(nil, "AllCloud engine %s starting (data %s)", version, o.DataDir)
 
-	m, err := core.New(core.Options{DataDir: o.DataDir, TestStores: o.TestStores})
+	m, err := core.New(core.Options{DataDir: o.DataDir, TestStores: o.TestStores, TestCloudFiles: o.TestCloudFiles})
 	if err != nil {
 		return Info{}, err
 	}
@@ -170,7 +171,8 @@ func writeUIInfo(dataDir string, info Info) error {
 
 var authMu sync.Mutex
 
-// AuthorizeDrive runs rclone's Google OAuth flow with the drive.file scope
+// AuthorizeDrive runs rclone's Google OAuth flow with the full drive scope
+// (needed to show the files already in the account under \Cloud Files)
 // in the user's default browser and returns the encoded result blob that
 // allcloud/account/add accepts as "authblob".
 func AuthorizeDrive(clientID, clientSecret string) (string, error) {
@@ -179,7 +181,7 @@ func AuthorizeDrive(clientID, clientSecret string) (string, error) {
 	if err := globalInit(); err != nil {
 		return "", err
 	}
-	m := configmap.Simple{"scope": "drive.file"}
+	m := configmap.Simple{"scope": "drive"}
 	if clientID != "" && clientSecret != "" {
 		m["client_id"], m["client_secret"] = clientID, clientSecret
 	}

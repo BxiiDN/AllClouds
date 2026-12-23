@@ -77,6 +77,30 @@ func RegisterRC(m *Manager, shutdown func()) {
 		}
 		return toParams(a)
 	})
+	add("allcloud/account/reauth", "Sign in again to an existing account (token, cookie or authblob).", func(ctx context.Context, in rc.Params) (rc.Params, error) {
+		id, err := in.GetString("id")
+		if err != nil {
+			return nil, err
+		}
+		params := map[string]string{}
+		for _, k := range []string{"token", "cookie", "client_id", "client_secret"} {
+			if v := optString(in, k); v != "" {
+				params[k] = v
+			}
+		}
+		if blob := optString(in, "authblob"); blob != "" {
+			cm := configmap.Simple{}
+			if err := cm.Decode(strings.TrimSpace(blob)); err != nil {
+				return nil, fmt.Errorf("invalid sign-in result: %w", err)
+			}
+			for _, k := range []string{"token", "client_id", "client_secret"} {
+				if cm[k] != "" {
+					params[k] = cm[k]
+				}
+			}
+		}
+		return nil, m.ReauthAccount(id, params)
+	})
 	add("allcloud/account/rename", "Rename an account.", func(ctx context.Context, in rc.Params) (rc.Params, error) {
 		id, err := in.GetString("id")
 		if err != nil {

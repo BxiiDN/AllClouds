@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/BxiiDN/AllClouds/engine/internal/blockfs"
+	"github.com/BxiiDN/AllClouds/engine/internal/cloudfiles"
 	"github.com/winfsp/cgofuse/fuse"
 )
 
@@ -18,6 +19,7 @@ import (
 type FS struct {
 	fuse.FileSystemBase
 	b        *blockfs.FS
+	cf       *cloudfiles.FS // existing files of the accounts under \Cloud Files (may be nil)
 	logf     func(string, ...any)
 	initHook func()
 }
@@ -27,6 +29,17 @@ func (f *FS) Init() {
 	if f.initHook != nil {
 		f.initHook()
 	}
+}
+
+// SetCloudFiles enables the \Cloud Files folder.
+func (f *FS) SetCloudFiles(cf *cloudfiles.FS) { f.cf = cf }
+
+// cloud reports whether path belongs to \Cloud Files.
+func (f *FS) cloud(path string) (string, bool) {
+	if f.cf == nil {
+		return "", false
+	}
+	return cloudfiles.Split(path)
 }
 
 // New creates the adapter.
@@ -66,6 +79,10 @@ func errc(err error) int {
 		return -fuse.ENOSPC
 	case errors.Is(err, blockfs.ErrBadFH):
 		return -fuse.EBADF
+	case errors.Is(err, cloudfiles.ErrCrossDevice):
+		return -fuse.EXDEV
+	case errors.Is(err, cloudfiles.ErrReadOnly):
+		return -fuse.EACCES
 	default:
 		return -fuse.EIO
 	}
@@ -106,6 +123,18 @@ func (f *FS) Getattr(path string, st *fuse.Stat_t, fh uint64) (rc int) {
 	defer f.guard("Getattr", &rc)
 	var a blockfs.Attr
 	var err error
+	if rel, ok := f.cloud(path); ok {
+		if cloudfiles.IsHandle(fh) {
+			a, err = f.cf.GetattrFH(fh)
+		} else {
+			a, err = f.cf.Getattr(rel)
+		}
+		if err != nil {
+			return errc(err)
+		}
+		fill(st, a)
+		return 0
+	}
 	if fh != noFH {
 		a, err = f.b.GetattrFH(fh)
 		if errors.Is(err, blockfs.ErrBadFH) {
@@ -124,6 +153,13 @@ func (f *FS) Getattr(path string, st *fuse.Stat_t, fh uint64) (rc int) {
 // Getpath returns the stored case of a path.
 func (f *FS) Getpath(path string, fh uint64) (rc int, s_ string) {
 	defer f.guard("Getpath", &rc)
+	if rel, ok := f.cloud(path); ok {
+		p, err := f.cf.CanonicalPath(rel)
+		if err != nil {
+			return errc(err), ""
+		}
+		return 0, p
+	}
 	p, err := f.b.CanonicalPath(path)
 	if err != nil {
 		return errc(err), ""
@@ -134,30 +170,53 @@ func (f *FS) Getpath(path string, fh uint64) (rc int, s_ string) {
 // Mkdir implements fuse.
 func (f *FS) Mkdir(path string, mode uint32) (rc int) {
 	defer f.guard("Mkdir", &rc)
+	if rel, ok := f.cloud(path); ok {
+		return errc(f.cf.Mkdir(rel))
+	}
 	return errc(f.b.Mkdir(path, mode))
 }
 
 // Unlink implements fuse.
 func (f *FS) Unlink(path string) (rc int) {
 	defer f.guard("Unlink", &rc)
+	if rel, ok := f.cloud(path); ok {
+		return errc(f.cf.Remove(rel, false))
+	}
 	return errc(f.b.Unlink(path))
 }
 
 // Rmdir implements fuse.
 func (f *FS) Rmdir(path string) (rc int) {
 	defer f.guard("Rmdir", &rc)
+	if rel, ok := f.cloud(path); ok {
+		return errc(f.cf.Remove(rel, true))
+	}
 	return errc(f.b.Rmdir(path))
 }
 
 // Rename implements fuse.
 func (f *FS) Rename(oldpath, newpath string) (rc int) {
 	defer f.guard("Rename", &rc)
+	a, inA := f.cloud(oldpath)
+	b, inB := f.cloud(newpath)
+	switch {
+	case inA && inB:
+		return errc(f.cf.Rename(a, b))
+	case inA || inB:
+		return -fuse.EXDEV // Windows copies and deletes instead
+	}
+	if f.cf != nil && strings.EqualFold(strings.Trim(newpath, "/\\"), cloudfiles.Folder) {
+		return -fuse.EEXIST
+	}
 	return errc(f.b.Rename(oldpath, newpath))
 }
 
 // Symlink implements fuse.
 func (f *FS) Symlink(target, newpath string) (rc int) {
 	defer f.guard("Symlink", &rc)
+	if _, ok := f.cloud(newpath); ok {
+		return -fuse.EACCES
+	}
 	return errc(f.b.Symlink(target, newpath))
 }
 
@@ -171,6 +230,9 @@ func (f *FS) Readlink(path string) (rc int, s_ string) {
 // Chmod implements fuse.
 func (f *FS) Chmod(path string, mode uint32) (rc int) {
 	defer f.guard("Chmod", &rc)
+	if _, ok := f.cloud(path); ok {
+		return 0
+	}
 	return errc(f.b.Chmod(path, mode))
 }
 
@@ -180,6 +242,9 @@ func (f *FS) Chown(path string, uid, gid uint32) int { return 0 }
 // Utimens implements fuse.
 func (f *FS) Utimens(path string, tmsp []fuse.Timespec) (rc int) {
 	defer f.guard("Utimens", &rc)
+	if _, ok := f.cloud(path); ok {
+		return 0
+	}
 	at, mt := int64(-1), int64(-1)
 	if len(tmsp) > 0 {
 		at = tmsp[0].Time().UnixNano()
@@ -193,12 +258,18 @@ func (f *FS) Utimens(path string, tmsp []fuse.Timespec) (rc int) {
 // Chflags stores Windows file attributes.
 func (f *FS) Chflags(path string, flags uint32) (rc int) {
 	defer f.guard("Chflags", &rc)
+	if _, ok := f.cloud(path); ok {
+		return 0
+	}
 	return errc(f.b.Chflags(path, flags))
 }
 
 // Setcrtime stores the creation time.
 func (f *FS) Setcrtime(path string, t fuse.Timespec) (rc int) {
 	defer f.guard("Setcrtime", &rc)
+	if _, ok := f.cloud(path); ok {
+		return 0
+	}
 	return errc(f.b.Setcrtime(path, t.Time().UnixNano()))
 }
 
@@ -211,6 +282,13 @@ func (f *FS) Access(path string, mask uint32) int { return 0 }
 // Create implements fuse.
 func (f *FS) Create(path string, flags int, mode uint32) (rc int, fh_ uint64) {
 	defer f.guard("Create", &rc)
+	if rel, ok := f.cloud(path); ok {
+		fh, err := f.cf.Create(rel)
+		if err != nil {
+			return errc(err), noFH
+		}
+		return 0, fh
+	}
 	fh, err := f.b.Create(path, mode, flags)
 	if err != nil {
 		return errc(err), noFH
@@ -221,6 +299,14 @@ func (f *FS) Create(path string, flags int, mode uint32) (rc int, fh_ uint64) {
 // Open implements fuse.
 func (f *FS) Open(path string, flags int) (rc int, fh_ uint64) {
 	defer f.guard("Open", &rc)
+	if rel, ok := f.cloud(path); ok {
+		acc := flags & fuse.O_ACCMODE
+		fh, err := f.cf.Open(rel, acc == fuse.O_WRONLY || acc == fuse.O_RDWR, flags&fuse.O_TRUNC != 0)
+		if err != nil {
+			return errc(err), noFH
+		}
+		return 0, fh
+	}
 	fh, err := f.b.Open(path, flags, flags&fuse.O_TRUNC != 0)
 	if err != nil {
 		return errc(err), noFH
@@ -231,6 +317,12 @@ func (f *FS) Open(path string, flags int) (rc int, fh_ uint64) {
 // Truncate implements fuse.
 func (f *FS) Truncate(path string, size int64, fh uint64) (rc int) {
 	defer f.guard("Truncate", &rc)
+	if rel, ok := f.cloud(path); ok {
+		if cloudfiles.IsHandle(fh) {
+			return errc(f.cf.Truncate(fh, size))
+		}
+		return errc(f.cf.TruncatePath(rel, size))
+	}
 	if fh != noFH {
 		if err := f.b.TruncateFH(fh, size); !errors.Is(err, blockfs.ErrBadFH) {
 			return errc(err)
@@ -242,7 +334,13 @@ func (f *FS) Truncate(path string, size int64, fh uint64) (rc int) {
 // Read implements fuse.
 func (f *FS) Read(path string, buff []byte, ofst int64, fh uint64) (rc int) {
 	defer f.guard("Read", &rc)
-	n, err := f.b.Read(fh, buff, ofst)
+	var n int
+	var err error
+	if cloudfiles.IsHandle(fh) && f.cf != nil {
+		n, err = f.cf.Read(fh, buff, ofst)
+	} else {
+		n, err = f.b.Read(fh, buff, ofst)
+	}
 	if err != nil {
 		f.logf("read %s: %v", path, err)
 		return errc(err)
@@ -253,7 +351,13 @@ func (f *FS) Read(path string, buff []byte, ofst int64, fh uint64) (rc int) {
 // Write implements fuse.
 func (f *FS) Write(path string, buff []byte, ofst int64, fh uint64) (rc int) {
 	defer f.guard("Write", &rc)
-	n, err := f.b.Write(fh, buff, ofst)
+	var n int
+	var err error
+	if cloudfiles.IsHandle(fh) && f.cf != nil {
+		n, err = f.cf.Write(fh, buff, ofst)
+	} else {
+		n, err = f.b.Write(fh, buff, ofst)
+	}
 	if err != nil {
 		f.logf("write %s: %v", path, err)
 		return errc(err)
@@ -264,25 +368,40 @@ func (f *FS) Write(path string, buff []byte, ofst int64, fh uint64) (rc int) {
 // Flush starts the upload of the file's data (close is not blocked).
 func (f *FS) Flush(path string, fh uint64) (rc int) {
 	defer f.guard("Flush", &rc)
+	if cloudfiles.IsHandle(fh) {
+		return 0 // committed on Release, after the cache manager finished writing
+	}
 	return errc(f.b.Flush(fh))
 }
 
 // Release implements fuse.
 func (f *FS) Release(path string, fh uint64) (rc int) {
 	defer f.guard("Release", &rc)
+	if cloudfiles.IsHandle(fh) && f.cf != nil {
+		return errc(f.cf.Release(fh))
+	}
 	return errc(f.b.Release(fh))
 }
 
 // Fsync waits until the file's data is stored in the cloud.
 func (f *FS) Fsync(path string, datasync bool, fh uint64) (rc int) {
 	defer f.guard("Fsync", &rc)
+	if cloudfiles.IsHandle(fh) {
+		return 0
+	}
 	return errc(f.b.Fsync(fh))
 }
 
 // Opendir implements fuse.
 func (f *FS) Opendir(path string) (rc int, fh_ uint64) {
 	defer f.guard("Opendir", &rc)
-	a, err := f.b.Getattr(path)
+	var a blockfs.Attr
+	var err error
+	if rel, ok := f.cloud(path); ok {
+		a, err = f.cf.Getattr(rel)
+	} else {
+		a, err = f.b.Getattr(path)
+	}
 	if err != nil {
 		return errc(err), noFH
 	}
@@ -295,11 +414,26 @@ func (f *FS) Opendir(path string) (rc int, fh_ uint64) {
 // Readdir lists a directory with attributes (readdir-plus).
 func (f *FS) Readdir(path string, fill_ func(name string, stat *fuse.Stat_t, ofst int64) bool, ofst int64, fh uint64) (rc int) {
 	defer f.guard("Readdir", &rc)
-	ents, err := f.b.ReadDir(path)
+	var ents []blockfs.DirEntry
+	var err error
+	var self blockfs.Attr
+	var selfErr error
+	if rel, ok := f.cloud(path); ok {
+		ents, err = f.cf.ReadDir(rel)
+		self, selfErr = f.cf.Getattr(rel)
+	} else {
+		ents, err = f.b.ReadDir(path)
+		self, selfErr = f.b.Getattr(path)
+		if err == nil && f.cf != nil && strings.Trim(path, "/\\") == "" {
+			if a, aerr := f.cf.Getattr(""); aerr == nil {
+				ents = append(ents, blockfs.DirEntry{Name: cloudfiles.Folder, Attr: a})
+			}
+		}
+	}
 	if err != nil {
 		return errc(err)
 	}
-	if a, err := f.b.Getattr(path); err == nil {
+	if a, err := self, selfErr; err == nil {
 		var st fuse.Stat_t
 		fill(&st, a)
 		fill_(".", &st, 0)
