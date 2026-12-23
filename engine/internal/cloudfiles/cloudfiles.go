@@ -735,7 +735,8 @@ func (c *FS) readObject(h *handle, p []byte, off, ahead int64) error {
 	}
 	if missing >= 0 {
 		start := missing * pieceSize
-		end := min(max((last+1)*pieceSize, off+int64(len(p))+ahead), size)
+		end := max((last+1)*pieceSize, off+int64(len(p))+ahead)
+		end = min((end+pieceSize-1)/pieceSize*pieceSize, size) // whole pieces only
 		if err := c.fetch(h, key, ver, start, end); err != nil {
 			return err
 		}
@@ -753,7 +754,17 @@ func (c *FS) readObject(h *handle, p []byte, off, ahead int64) error {
 				return blockfs.ErrIO
 			}
 		}
-		n := copy(out, data[pos-i*pieceSize:])
+		in := pos - i*pieceSize
+		if in >= int64(len(data)) { // incomplete piece: fetch it again
+			c.cache.drop(key, ver, i)
+			if err := c.fetch(h, key, ver, i*pieceSize, min((i+1)*pieceSize, size)); err != nil {
+				return err
+			}
+			if data, ok = c.cache.get(key, ver, i); !ok || in >= int64(len(data)) {
+				return blockfs.ErrIO
+			}
+		}
+		n := copy(out, data[in:])
 		out = out[n:]
 		pos += int64(n)
 	}
@@ -1260,6 +1271,16 @@ func (p *pieceCache) put(key string, ver, idx int64, data []byte) {
 		p.lru.Remove(el)
 		delete(p.items, it.id)
 		p.size -= int64(len(it.data))
+	}
+}
+
+func (p *pieceCache) drop(key string, ver, idx int64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if el, ok := p.items[pieceID{key, ver, idx}]; ok {
+		p.size -= int64(len(el.Value.(*pieceItem).data))
+		p.lru.Remove(el)
+		delete(p.items, pieceID{key, ver, idx})
 	}
 }
 
