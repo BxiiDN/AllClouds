@@ -123,14 +123,27 @@ Step 'Cloud Files: copy in, rename, delete' {
   $src = Join-Path $Work 'upload.bin'
   $b = New-Object byte[] (80MB); (New-Object Random 9).NextBytes($b); [IO.File]::WriteAllBytes($src, $b)
   New-Item -ItemType Directory "$root\Uploads" | Out-Null
+  $sw = [Diagnostics.Stopwatch]::StartNew()
   Copy-Item $src "$root\Uploads\upload.bin"
-  if ((Hash (Join-Path $r1 'Uploads\upload.bin')) -ne (Hash $src)) { throw 'copied file differs in the account' }
+  $copied = $sw.Elapsed.TotalSeconds
+  # the upload is committed when Windows closes the file, shortly after Copy-Item returns
+  $dst = Join-Path $r1 'Uploads\upload.bin'
+  $want = Hash $src
+  $deadline = (Get-Date).AddMinutes(2)
+  while ($true) {
+    $h = $null
+    try { $h = Hash $dst } catch { }
+    if ($h -eq $want) { break }
+    if ((Get-Date) -gt $deadline) { throw "copied file not complete in the account (hash $h)" }
+    Start-Sleep -Milliseconds 500
+  }
+  $committed = $sw.Elapsed.TotalSeconds
   Rename-Item "$root\Uploads\upload.bin" 'renamed.bin'
   if (-not (Test-Path (Join-Path $r1 'Uploads\renamed.bin'))) { throw 'rename not applied in the account' }
   Remove-Item "$root\Uploads\renamed.bin"
   Remove-Item "$root\Uploads"
   if (Test-Path (Join-Path $r1 'Uploads')) { throw 'delete not applied in the account' }
-  'copied 80 MiB into the account (hash matches), renamed and deleted it'
+  "copied 80 MiB into the account in $([math]::Round($copied,1)) s, upload committed after $([math]::Round($committed,1)) s (hash matches); renamed and deleted it"
 }
 Step 'live statistics via rc' {
   $s = Rc 'allcloud/status'
