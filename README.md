@@ -32,6 +32,7 @@ Google Drive / TeraBox (beberapa akun digabung)
 
 * **Tanpa cache lokal.** Data file tidak pernah ditulis ke C: atau disk fisik lain. Satu-satunya buffer adalah RAM (batas diatur per mode). Yang disimpan lokal hanya program, konfigurasi, sesi login terenkripsi (DPAPI), journal metadata kecil dan log. Lihat [catatan penyimpanan lokal](docs/ARCHITECTURE.md#penyimpanan-lokal).
 * **Gabung banyak akun.** Satu drive bisa memakai beberapa akun sekaligus; blok baru ditempatkan di akun dengan ruang kosong terbanyak. Kapasitas yang ditampilkan Windows adalah kapasitas cloud yang sebenarnya.
+* **File lama di akun tetap terlihat.** Folder `X:\Cloud Files\<nama akun>\` menampilkan isi asli setiap akun (file yang diunggah lewat situs atau aplikasi lain). File itu bisa dibuka, disalin, diganti nama, dihapus dan ditambah; perubahan langsung terjadi di akun cloud. Data AllCloud sendiri (folder `AllCloud`) disembunyikan dari tampilan ini.
 * **Aman terhadap crash.** Metadata hanya menunjuk blok yang sudah selesai diunggah dan terverifikasi; journal yang terpotong diabaikan saat pemulihan; snapshot metadata juga disimpan di cloud.
 
 ## Instalasi
@@ -46,7 +47,7 @@ Catatan: drive milik sesi pengguna yang menjalankan AllCloud. Program yang dijal
 
 ### Login
 
-* **Google Drive**: halaman persetujuan Google terbuka di browser; AllCloud hanya meminta izin `drive.file` (hanya bisa melihat file yang dibuatnya sendiri).
+* **Google Drive**: halaman persetujuan Google terbuka di browser; AllCloud meminta izin akses Google Drive penuh (`drive`) agar file lama di akun bisa tampil di `Cloud Files`. Akun yang ditambahkan dengan versi 0.1.3 atau lebih lama hanya punya izin `drive.file`: klik **Sign in again** di halaman Cloud accounts.
 * **TeraBox**: halaman login resmi TeraBox terbuka di jendela aplikasi (WebView2 mode InPrivate). CAPTCHA/verifikasi diselesaikan oleh pengguna sendiri; AllCloud tidak pernah melewatinya. Setelah login, cookie sesi dienkripsi dan profil browser sementara dihapus.
 
 ## Status fitur
@@ -60,6 +61,7 @@ Legenda: **Teruji** = diuji otomatis di CI (Windows asli + WinFsp asli) · **Dib
 | File locking (byte-range + share mode), memory-mapped file | Teruji |
 | Menjalankan `.exe` + DLL dari drive (toolchain Go dijalankan dari drive) | Teruji |
 | Dedup, blok nol (sparse), packing file kecil, CRC, crash recovery, pemulihan metadata dari cloud | Teruji (unit test + integrasi) |
+| `Cloud Files`: file lama di akun tampil dan bisa dibaca, disalin masuk, diganti nama, dihapus | Teruji (dengan akun cloud pengganti lokal) |
 | Audit Process Monitor: engine tidak menulis data ke luar folder yang diizinkan | Teruji (dengan akun cloud pengganti lokal) |
 | Google Drive (OAuth, multi-akun, refresh token) | Dibangun – menunggu uji dengan akun nyata |
 | TeraBox (backend kustom) | Dibangun – menunggu uji dengan akun nyata |

@@ -6,6 +6,7 @@ This page lists what has been tested, how, and what has **not** been tested yet.
 
 | Suite | Where | What |
 |---|---|---|
+| `engine/internal/cloudfiles` unit tests (Go race detector) | Linux + Windows runners | existing account files listed and read (AllCloud folder hidden, case-insensitive names), new file written out of order and streamed to the account, in-place edit, rename, delete, cross-account move refused with EXDEV |
 | `engine/internal/blockfs` unit tests (17 tests, Go race detector) | Linux + Windows runners | random I/O against an in-memory model, truncate/grow, deduplication, zero blocks, small-file packing, crash recovery, metadata recovery from the cloud, checksum corruption detection, account failover, bounded RAM, no file data on local disk, predictive prefetch, concurrent namespace stress |
 | `tests/integration/mount-test.ps1` | Windows Server runner, real WinFsp 2.2 driver | production engine binary, mounted as `X:`; two local folders stand in for two cloud accounts (CI has no Google/TeraBox credentials) |
 | `fsprobe` (part of the integration test) | same | real Win32 I/O: sequential and random I/O, 2 000 small files, 16 concurrent readers, rename/move/copy/delete, case-insensitive names, byte-range locks (`LockFileEx`), share modes, memory-mapped file, running an `.exe` from the drive, free space |
@@ -33,6 +34,8 @@ This page lists what has been tested, how, and what has **not** been tested yet.
 | Run `go build` with compiler, linker and cache **on the drive**, run the result | pass |
 | Engine shutdown → new engine process → hashes match, exe still runs | pass |
 | Local disk audit: engine data directory vs. data stored | 1.7 MiB (config, metadata journal, logs) for 653 MiB of file data |
+| Cloud Files: an existing 12 MiB file in the stand-in account is listed and read through `X:\Cloud Files\Test account 1` (run 51327229542) | pass, SHA-256 matches; `AllCloud` folder hidden |
+| Cloud Files: copy 80 MiB in, rename, delete (run 51327229542) | pass, upload committed 2.5 s after the copy, hash matches in the account |
 | Process Monitor: engine writes outside stand-in cloud / metadata folders | **none** (228 write operations, all allowed; NTFS `$LogFile`/`$Mft` journaling and the harness's stderr capture are excluded) |
 | Installer, built-in engine (one AllCloud process), uninstall | pass |
 | Page self-test, first start without accounts or drives | pass (every page opened twice, no error, app kept running) |

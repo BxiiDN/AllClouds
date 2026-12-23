@@ -52,6 +52,16 @@ A file is a list of block references `{object, offset, length, valid, sha256, cr
 
 **Predictive prefetch**: the first demand read of every piece inside an application folder (`steamapps/common/<game>` or the first two path levels) is recorded in order. The next time a file in that folder is opened, the trace is replayed in the background within 60 % of the read cache.
 
+## Cloud Files (existing account files)
+
+`X:\Cloud Files\<account label>\` is a passthrough view of each account's real contents (package `engine/internal/cloudfiles`). It is routed in `fusefs` before blockfs, so the block file system and its data are untouched by it.
+
+* Directory listings come from rclone (`List`) and are kept in RAM for 20 s; AllCloud's own folder (`AllCloud` at the account root) is hidden.
+* Reads use ranged GETs into a RAM-only piece cache (1 MiB pieces, 192 MiB total, read-ahead up to 16 MiB). Network errors are retried without limit, as in blockfs.
+* New files are streamed straight to the provider (`Put` with unknown size) while Windows writes them; out-of-order writes wait in a RAM reorder buffer (max. 96 MiB). In-place edits of an existing file up to 512 MiB are done in RAM and uploaded when the file is closed. Nothing is spooled to a local disk.
+* Rename/move inside one account use the provider's server-side move; moves between accounts or into the AllCloud part of the drive return `EXDEV`, so Explorer copies and deletes instead.
+* Google accounts need the full `drive` scope. Accounts authorised with `drive.file` (0.1.3 and older) only see AllCloud's own files until they are signed in again (`allcloud/account/reauth`).
+
 ## Metadata journal and recovery
 
 `journal.wal` (JSON lines) + `snapshot.json.gz` in the local metadata directory. Torn trailing records are ignored on replay. Snapshots rotate the WAL atomically. Every 60 s a snapshot is also uploaded to the cloud; if local metadata is missing at mount time, the newest cloud snapshot is used. Garbage objects are deleted only after 10 minutes *and* after a newer cloud snapshot exists.

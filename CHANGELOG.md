@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.4 – 2026-12-23
+
+- New: `X:\Cloud Files\<account>\` shows the files that are already in each cloud account (uploaded with the provider's website or other apps). They can be opened, copied, renamed, moved within the account, deleted and added; changes go straight to the account. Reads stream through a RAM-only cache, uploads stream directly to the cloud: nothing is written to local disks. AllCloud's own data folder stays hidden there.
+- Google Drive sign-in now asks for full Drive access (`drive` scope) so existing files can be shown. Accounts added with 0.1.3 or older keep the limited `drive.file` access until "Sign in again" is clicked on the Cloud accounts page; the page shows a hint for those accounts. TeraBox accounts show their existing files right away.
+- New: "Sign in again" button per account (Google and TeraBox) that keeps the account and its data.
+
 ## 0.1.3 – 2026-12-13
 
 - Fixed: Google Drive accounts went offline about an hour after start ("couldn't fetch token ... context canceled"). The connection kept a context that was cancelled right after connecting, so OAuth token refreshes failed. Accounts that go offline are now also reconnected with a fresh connection instead of retrying the broken one.

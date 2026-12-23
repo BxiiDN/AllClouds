@@ -6,8 +6,8 @@ namespace AllCloud.Services;
 /// <summary>
 /// Google Drive sign-in: rclone's OAuth flow (inside the engine) opens
 /// Google's consent page in the default browser and receives the result on
-/// 127.0.0.1. AllCloud only requests the drive.file scope: it can only see
-/// files it created itself.
+/// 127.0.0.1. AllCloud requests the full drive scope so that the files that
+/// are already in the account can be shown under "Cloud Files".
 /// </summary>
 public static class GoogleSignIn
 {
