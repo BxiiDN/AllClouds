@@ -237,12 +237,12 @@ if ($pm) {
       try { [IO.File]::Open($csv, 'Open', 'Read', 'None').Dispose(); $readable = $true }
       catch { if ((Get-Date) -gt $deadline) { throw }; Start-Sleep 2 }
     }
-    $allowed = @($c1, $c2, $data) | ForEach-Object { $_.ToLowerInvariant() }
+    $allowed = @($c1, $c2, $r1, $data) | ForEach-Object { $_.ToLowerInvariant() }
     $writes = Import-Csv $csv | Where-Object {
       $_.'Process Name' -eq 'allcloud-engine.exe' -and
       ($_.Operation -eq 'WriteFile' -or $_.Operation -eq 'SetEndOfFileInformationFile' -or $_.Operation -eq 'SetAllocationInformationFile')
     }
-    # Allowed: stand-in cloud folders, the engine data directory, the drive itself,
+    # Allowed: stand-in cloud folders (incl. the stand-in account root for Cloud Files), the engine data directory, the drive itself,
     # NTFS metadata files ($LogFile, $Mft, ...) that journal those writes, and the
     # stderr capture file created by this test harness.
     $outside = $writes | Where-Object {
