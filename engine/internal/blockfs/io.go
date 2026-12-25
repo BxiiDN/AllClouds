@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"strings"
 	"sync"
 	"time"
 )
@@ -488,6 +489,56 @@ func (f *FS) applyWrite(n *Node, db *dirtyBlock, idx, boff int64, data []byte) {
 	n.mu.Unlock()
 }
 
+// rejectGrace is how long uploads must keep being refused before writers
+// that wait for RAM get an error instead of waiting (a variable for tests).
+var rejectGrace = 60 * time.Second
+
+// isRejection reports whether an upload error means the provider refuses the
+// upload (as opposed to a network outage, which is waited out).
+func isRejection(err error) bool {
+	if err == nil {
+		return false
+	}
+	s := strings.ToLower(err.Error())
+	for _, k := range []string{"http 401", "http 403", "unauthorized", "invalid_grant", "couldn't fetch token", "forbidden", "insufficient permission", ": errno "} {
+		if strings.Contains(s, k) {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *FS) noteUploadError(err error) {
+	if !isRejection(err) {
+		return
+	}
+	f.rejectSince.CompareAndSwap(0, time.Now().UnixNano())
+	f.rejectMsg.Store(err.Error())
+	f.dcond.Broadcast() // let waiting writers re-check
+}
+
+func (f *FS) noteUploadOK() {
+	if f.rejectSince.Swap(0) != 0 {
+		f.dcond.Broadcast()
+	}
+}
+
+// uploadsRejected reports whether uploads have been refused for longer than
+// rejectGrace without any success in between.
+func (f *FS) uploadsRejected() bool {
+	since := f.rejectSince.Load()
+	return since != 0 && time.Since(time.Unix(0, since)) >= rejectGrace
+}
+
+// UploadProblem describes why uploads are refused ("" when they work).
+func (f *FS) UploadProblem() string {
+	if f.rejectSince.Load() == 0 {
+		return ""
+	}
+	s, _ := f.rejectMsg.Load().(string)
+	return s
+}
+
 // reserveDirty blocks the writer while too much unsent data is in RAM.
 func (f *FS) reserveDirty(n int64) error {
 	f.dmu.Lock()
@@ -496,6 +547,9 @@ func (f *FS) reserveDirty(n int64) error {
 	for f.dirtyBytes+n > f.Tuning().DirtyBytes && f.dirtyBytes > 0 {
 		if f.closed.Load() {
 			return ErrClosed
+		}
+		if f.uploadsRejected() {
+			return ErrUploadsRejected
 		}
 		if !waited {
 			f.stats.WriteStalls.Add(1)
@@ -551,8 +605,24 @@ func (f *FS) Fsync(fh uint64) error {
 	if err != nil {
 		return err
 	}
-	if err := f.flushNode(f.ctx, h.node); err != nil {
-		return err
+	// The flush keeps running in the background; the caller gets an error
+	// instead of waiting forever when the account refuses uploads.
+	done := make(chan error, 1)
+	go func() { done <- f.flushNode(f.ctx, h.node) }()
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	for waiting := true; waiting; {
+		select {
+		case err := <-done:
+			if err != nil {
+				return err
+			}
+			waiting = false
+		case <-tick.C:
+			if f.uploadsRejected() {
+				return ErrUploadsRejected
+			}
+		}
 	}
 	f.persistAttrIfClean(h.node)
 	return f.j.sync()
@@ -837,8 +907,10 @@ func (f *FS) uploadObject(data []byte) (uint64, error) {
 			f.pool.MarkFailed(store.ID())
 			lastErr = err
 			f.logf("blockfs: upload to %s failed (attempt %d): %v", store.ID(), attempt+1, err)
+			f.noteUploadError(err)
 			continue
 		}
+		f.noteUploadOK()
 		f.pool.MarkOK(store.ID())
 		f.stats.BytesUploaded.Add(int64(len(data)))
 		f.stats.Requests.Add(1)

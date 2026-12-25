@@ -24,6 +24,7 @@ type memStore struct {
 	putBytes         atomic.Int64
 	failPuts         atomic.Bool
 	failGets         atomic.Bool
+	rejectPuts       atomic.Bool // answer like a provider that refuses uploads
 }
 
 func newMemStore(id string, quota int64) *memStore {
@@ -38,6 +39,9 @@ func (m *memStore) Put(ctx context.Context, key string, data []byte) error {
 	}
 	if m.failPuts.Load() {
 		return errors.New("injected upload failure")
+	}
+	if m.rejectPuts.Load() {
+		return errors.New("terabox c-jp.terabox.com/rest/2.0/pcs/superfile2: HTTP 403")
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()

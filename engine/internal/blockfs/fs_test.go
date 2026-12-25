@@ -682,3 +682,61 @@ func TestOutageWaitsInsteadOfFailing(t *testing.T) {
 	}
 	e.fs.Release(fh)
 }
+
+// A provider that keeps refusing uploads (HTTP 403) must not hang writers
+// forever: once the RAM buffer is full they get an error, Fsync too. The
+// buffered data is kept and uploaded as soon as the account accepts again.
+func TestRejectedUploadsFailInsteadOfHanging(t *testing.T) {
+	old := rejectGrace
+	rejectGrace = 300 * time.Millisecond
+	defer func() { rejectGrace = old }()
+	e := newEnv(t, 1<<20, 1)
+	defer e.close()
+	tun := e.fs.Tuning()
+	tun.DirtyBytes = 16 << 20
+	e.fs.SetTuning(tun)
+	e.stores[0].rejectPuts.Store(true)
+	fh, err := e.fs.Create("/download.bin", 0644, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := rnd(31, 48<<20)
+	done := make(chan error, 1)
+	var written int64
+	go func() {
+		for off := int64(0); off < int64(len(data)); off += 1 << 20 {
+			if _, err := e.fs.Write(fh, data[off:off+1<<20], off); err != nil {
+				done <- err
+				return
+			}
+			written = off + 1<<20
+		}
+		done <- nil
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrUploadsRejected) {
+			t.Fatalf("write error = %v, want ErrUploadsRejected", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("write still blocked while the account refuses uploads")
+	}
+	if e.fs.Stats().UploadProblem == "" {
+		t.Fatal("upload problem not reported in stats")
+	}
+	if err := e.fs.Fsync(fh); !errors.Is(err, ErrUploadsRejected) {
+		t.Fatalf("fsync error = %v, want ErrUploadsRejected", err)
+	}
+	// the account accepts again: buffered data is uploaded, nothing lost
+	e.stores[0].rejectPuts.Store(false)
+	if err := e.fs.Fsync(fh); err != nil {
+		t.Fatalf("fsync after recovery: %v", err)
+	}
+	e.fs.Release(fh)
+	if e.fs.Stats().UploadProblem != "" {
+		t.Fatal("upload problem still reported after a successful upload")
+	}
+	if got := e.read("/download.bin"); !bytes.Equal(got, data[:written]) {
+		t.Fatalf("content after recovery differs (%d bytes written)", written)
+	}
+}

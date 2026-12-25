@@ -22,8 +22,12 @@ var (
 	ErrInval    = errors.New("invalid argument")
 	ErrIO       = errors.New("input/output error")
 	ErrNoSpace  = errors.New("no space left on cloud accounts")
-	ErrBadFH    = errors.New("bad file handle")
-	ErrClosed   = errors.New("file system is shut down")
+	// ErrUploadsRejected: the cloud account keeps refusing uploads (for example
+	// HTTP 403 or an expired sign-in). New writes fail instead of waiting
+	// forever; data already written stays in RAM and keeps being retried.
+	ErrUploadsRejected = errors.New("the cloud account refuses uploads (sign in again or check the account)")
+	ErrBadFH           = errors.New("bad file handle")
+	ErrClosed          = errors.New("file system is shut down")
 )
 
 // Attr is the stat information of a node.
@@ -96,7 +100,10 @@ type FS struct {
 	dmu        sync.Mutex
 	dcond      *sync.Cond
 	dirtyBytes int64
-	dirtyNodes map[*Node]struct{}
+
+	rejectSince atomic.Int64 // unix nano of the first upload refusal since the last success (0 = none)
+	rejectMsg   atomic.Value // string: last refusal
+	dirtyNodes  map[*Node]struct{}
 
 	tr *tracer
 

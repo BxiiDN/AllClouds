@@ -89,10 +89,11 @@ type Fs struct {
 	noRedir  *http.Client
 	pacer    *fs.Pacer
 
-	mu         sync.Mutex
-	baseURL    string
-	jsToken    string
-	uploadHost string
+	mu          sync.Mutex
+	baseURL     string
+	jsToken     string
+	uploadHosts []string  // upload servers, best first
+	hostsAt     time.Time // when uploadHosts was looked up
 
 	cmu      sync.Mutex
 	dirCache map[string]dirEntry
@@ -135,6 +136,36 @@ type apiError struct {
 }
 
 func (e *apiError) Error() string { return fmt.Sprintf("terabox %s: errno %d", e.Path, e.Errno) }
+
+// httpError is an HTTP error answer. Endpoint is host and path only: query
+// strings carry the session's jsToken and must not reach logs.
+type httpError struct {
+	Endpoint string
+	Status   int
+}
+
+func (e *httpError) Error() string { return fmt.Sprintf("terabox %s: HTTP %d", e.Endpoint, e.Status) }
+
+// endpointName returns host and path of a URL, without the query.
+func endpointName(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "request"
+	}
+	return u.Host + u.Path
+}
+
+// redactErr removes the query string (jsToken, upload ids) from the URL in
+// network errors.
+func redactErr(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) && strings.Contains(ue.URL, "?") {
+		c := *ue
+		c.URL = endpointName(ue.URL)
+		return &c
+	}
+	return err
+}
 
 // NewFs creates the backend.
 func NewFs(ctx context.Context, name, root string, m configmap.Mapper) (fs.Fs, error) {
@@ -261,7 +292,7 @@ func (f *Fs) refreshJSToken(ctx context.Context) error {
 	req.Header.Set("Accept", "text/html")
 	resp, err := f.client.Do(req)
 	if err != nil {
-		return err
+		return redactErr(err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
@@ -298,7 +329,7 @@ func (f *Fs) call(ctx context.Context, method, endpoint string, params url.Value
 			base := f.baseURL
 			f.mu.Unlock()
 			u := endpoint
-			if !strings.HasPrefix(u, "https://") {
+			if !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
 				u = base + endpoint
 			}
 			q := f.commonParams()
@@ -319,19 +350,20 @@ func (f *Fs) call(ctx context.Context, method, endpoint string, params url.Value
 			}
 			resp, err := f.client.Do(req)
 			if err != nil {
+				err = redactErr(err)
 				return fserrors.ShouldRetry(err), err
 			}
 			defer resp.Body.Close()
 			raw, err = io.ReadAll(resp.Body)
 			if err != nil {
-				return true, err
+				return true, redactErr(err)
 			}
 			hdr = resp.Header
 			if resp.StatusCode == 429 || resp.StatusCode >= 500 {
-				return true, fmt.Errorf("terabox: HTTP %d", resp.StatusCode)
+				return true, &httpError{Endpoint: endpointName(u), Status: resp.StatusCode}
 			}
 			if resp.StatusCode >= 400 {
-				return false, fmt.Errorf("terabox: HTTP %d", resp.StatusCode)
+				return false, &httpError{Endpoint: endpointName(u), Status: resp.StatusCode}
 			}
 			var e struct {
 				Errno int `json:"errno"`
@@ -605,33 +637,155 @@ func (f *Fs) Put(ctx context.Context, in io.Reader, src fs.ObjectInfo, options .
 	return o, nil
 }
 
-func (f *Fs) getUploadHost(ctx context.Context) (string, error) {
+// locateEndpoints lists where the upload servers are looked up, like the
+// official clients do (a variable so tests can use a local server).
+var locateEndpoints = func(prefix string) []string {
+	eps := []string{"https://" + prefix + "-data.terabox.com/rest/2.0/pcs/file?method=locateupload"}
+	if prefix != "jp" {
+		eps = append(eps, "https://jp-data.terabox.com/rest/2.0/pcs/file?method=locateupload")
+	}
+	return append(eps, "https://d.terabox.com/rest/2.0/pcs/file?method=locateupload&app_id="+appID)
+}
+
+// fallbackUploadHosts are tried last when no lookup answered.
+var fallbackUploadHosts = []string{"c-jp.terabox.com"}
+
+// domainPrefix is the regional prefix of the account's web domain
+// ("dm" for dm.terabox.com); "jp" is TeraBox's default.
+func (f *Fs) domainPrefix() string {
 	f.mu.Lock()
-	h := f.uploadHost
+	base := f.baseURL
 	f.mu.Unlock()
-	if h != "" {
-		return h, nil
+	if u, err := url.Parse(base); err == nil {
+		h := u.Hostname()
+		if p, ok := strings.CutSuffix(h, ".terabox.com"); ok && p != "" && p != "www" && !strings.Contains(p, ".") {
+			return p
+		}
 	}
-	var resp struct {
-		Host string `json:"host"`
+	return "jp"
+}
+
+// parseUploadHosts reads the answer of a locateupload lookup: "host" plus
+// optional "server" / "servers" lists.
+func parseUploadHosts(raw []byte) []string {
+	var m map[string]any
+	if json.Unmarshal(raw, &m) != nil {
+		return nil
 	}
-	req, err := http.NewRequestWithContext(ctx, "GET", "https://d.terabox.com/rest/2.0/pcs/file?method=locateupload&app_id="+appID, nil)
-	if err != nil {
-		return "", err
+	var out []string
+	add := func(v any) {
+		if h, ok := v.(string); ok {
+			h = strings.TrimRight(strings.TrimSpace(h), "/")
+			h = strings.TrimPrefix(h, "https://")
+			if h != "" {
+				out = append(out, h)
+			}
+		}
 	}
-	f.setHeaders(req)
-	r, err := f.client.Do(req)
-	if err != nil {
-		return "", err
+	add(m["host"])
+	if l, ok := m["server"].([]any); ok {
+		for _, v := range l {
+			add(v)
+		}
 	}
-	defer r.Body.Close()
-	if err := json.NewDecoder(r.Body).Decode(&resp); err != nil || resp.Host == "" {
-		resp.Host = "c-jp.terabox.com"
+	if l, ok := m["servers"].([]any); ok {
+		for _, v := range l {
+			if e, ok := v.(map[string]any); ok {
+				add(e["server"])
+			} else {
+				add(v)
+			}
+		}
+	}
+	return out
+}
+
+// uploadHostList returns the upload servers, best first.
+func (f *Fs) uploadHostList(ctx context.Context) []string {
+	f.mu.Lock()
+	if len(f.uploadHosts) > 0 && time.Since(f.hostsAt) < time.Hour {
+		h := append([]string(nil), f.uploadHosts...)
+		f.mu.Unlock()
+		return h
+	}
+	f.mu.Unlock()
+	var hosts []string
+	seen := map[string]bool{}
+	add := func(h string) {
+		if !seen[h] {
+			seen[h] = true
+			hosts = append(hosts, h)
+		}
+	}
+	for _, ep := range locateEndpoints(f.domainPrefix()) {
+		lctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		req, err := http.NewRequestWithContext(lctx, "GET", ep, nil)
+		if err != nil {
+			cancel()
+			continue
+		}
+		req.Header.Set("User-Agent", userAgent)
+		req.Header.Set("Cookie", f.opt.Cookie)
+		r, err := f.client.Do(req)
+		if err != nil {
+			cancel()
+			fs.Debugf(f, "upload server lookup %s: %v", endpointName(ep), redactErr(err))
+			continue
+		}
+		raw, _ := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+		r.Body.Close()
+		cancel()
+		if r.StatusCode != http.StatusOK {
+			fs.Debugf(f, "upload server lookup %s: HTTP %d", endpointName(ep), r.StatusCode)
+			continue
+		}
+		for _, h := range parseUploadHosts(raw) {
+			add(h)
+		}
+	}
+	for _, h := range fallbackUploadHosts {
+		add(h)
 	}
 	f.mu.Lock()
-	f.uploadHost = resp.Host
+	f.uploadHosts, f.hostsAt = hosts, time.Now()
 	f.mu.Unlock()
-	return resp.Host, nil
+	return append([]string(nil), hosts...)
+}
+
+// demoteUploadHost moves a server that refused an upload to the end.
+func (f *Fs) demoteUploadHost(h string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, x := range f.uploadHosts {
+		if x == h {
+			f.uploadHosts = append(append(f.uploadHosts[:i:i], f.uploadHosts[i+1:]...), h)
+			return
+		}
+	}
+}
+
+func (f *Fs) forgetUploadHosts() {
+	f.mu.Lock()
+	f.uploadHosts = nil
+	f.mu.Unlock()
+}
+
+func uploadURL(h string) string {
+	if strings.HasPrefix(h, "http://") || strings.HasPrefix(h, "https://") {
+		return h + "/rest/2.0/pcs/superfile2"
+	}
+	return "https://" + h + "/rest/2.0/pcs/superfile2"
+}
+
+// hostFailure reports whether an upload error is specific to the server
+// (wrong region, unreachable), so another server should be tried.
+func hostFailure(err error) bool {
+	var he *httpError
+	if errors.As(err, &he) {
+		return he.Status == 403 || he.Status == 404 || he.Status == 405 || he.Status >= 500
+	}
+	var ue *url.Error
+	return errors.As(err, &ue)
 }
 
 // Update replaces the content of an object. Data is read in 4 MiB parts;
@@ -681,6 +835,7 @@ func (o *Object) Update(ctx context.Context, in io.Reader, src fs.ObjectInfo, op
 	form.Set("block_list", string(listJSON))
 	form.Set("local_mtime", mtime)
 	form.Set("rtype", "3")
+	form.Set("file_limit_switch_v34", "true")
 	var pre struct {
 		Errno      int    `json:"errno"`
 		UploadID   string `json:"uploadid"`
@@ -705,15 +860,7 @@ func (o *Object) Update(ctx context.Context, in io.Reader, src fs.ObjectInfo, op
 		}
 		return nil
 	}
-	host, err := f.getUploadHost(ctx)
-	if err != nil {
-		return err
-	}
 	upload := func(seq int, data []byte) (string, error) {
-		var res struct {
-			MD5   string `json:"md5"`
-			Errno int    `json:"error_code"`
-		}
 		var body bytes.Buffer
 		mw := multipart.NewWriter(&body)
 		fw, _ := mw.CreateFormFile("file", path.Base(abs))
@@ -724,15 +871,34 @@ func (o *Object) Update(ctx context.Context, in io.Reader, src fs.ObjectInfo, op
 		p.Set("path", abs)
 		p.Set("uploadid", pre.UploadID)
 		p.Set("partseq", strconv.Itoa(seq))
-		if err := f.call(ctx, "POST", "https://"+host+"/rest/2.0/pcs/superfile2", p, &body, mw.FormDataContentType(), &res); err != nil {
-			return "", err
-		}
 		sum := md5.Sum(data)
 		want := hex.EncodeToString(sum[:])
-		if res.MD5 != want {
-			return "", fmt.Errorf("terabox: part %d checksum mismatch", seq)
+		var lastErr error
+		for _, h := range f.uploadHostList(ctx) { // refused servers are moved last
+			var res struct {
+				MD5   string `json:"md5"`
+				Errno int    `json:"error_code"`
+			}
+			err := f.call(ctx, "POST", uploadURL(h), p, bytes.NewReader(body.Bytes()), mw.FormDataContentType(), &res)
+			if err != nil {
+				lastErr = err
+				if hostFailure(err) {
+					fs.Debugf(f, "upload server %s refused part %d: %v; trying the next one", h, seq, err)
+					f.demoteUploadHost(h)
+					continue
+				}
+				return "", err
+			}
+			if res.MD5 != want {
+				return "", fmt.Errorf("terabox: part %d checksum mismatch (server %s, error_code %d)", seq, h, res.Errno)
+			}
+			return want, nil
 		}
-		return want, nil
+		f.forgetUploadHosts() // look them up again next time
+		if lastErr == nil {
+			lastErr = errors.New("terabox: no upload server found")
+		}
+		return "", lastErr
 	}
 	var finalList []string
 	if buffered {
@@ -868,7 +1034,7 @@ func (f *Fs) downloadURL(ctx context.Context, fsID int64) (string, error) {
 	f.setHeaders(req)
 	resp, err := f.noRedir.Do(req)
 	if err != nil {
-		return "", err
+		return "", redactErr(err)
 	}
 	resp.Body.Close()
 	final := link
@@ -907,6 +1073,7 @@ func (o *Object) Open(ctx context.Context, options ...fs.OpenOption) (io.ReadClo
 		fs.OpenOptionAddHTTPHeaders(req.Header, options)
 		resp, err = f.client.Do(req)
 		if err != nil {
+			err = redactErr(err)
 			return fserrors.ShouldRetry(err), err
 		}
 		if resp.StatusCode == 403 || resp.StatusCode == 410 {
@@ -919,11 +1086,11 @@ func (o *Object) Open(ctx context.Context, options ...fs.OpenOption) (io.ReadClo
 		}
 		if resp.StatusCode == 429 || resp.StatusCode >= 500 {
 			resp.Body.Close()
-			return true, fmt.Errorf("terabox: HTTP %d", resp.StatusCode)
+			return true, &httpError{Endpoint: "download " + endpointName(u), Status: resp.StatusCode}
 		}
 		if resp.StatusCode >= 400 {
 			resp.Body.Close()
-			return false, fmt.Errorf("terabox: HTTP %d", resp.StatusCode)
+			return false, &httpError{Endpoint: "download " + endpointName(u), Status: resp.StatusCode}
 		}
 		return false, nil
 	})

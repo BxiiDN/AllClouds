@@ -96,7 +96,7 @@
                                         <Run Text="{Binding StatusText, Mode=OneWay}" /><Run Text=" · " /><Run Text="{Binding Details, Mode=OneWay}" />
                                     </TextBlock>
                                     <TextBlock Text="{Binding SpaceBreakdown}" Style="{StaticResource Caption}" Margin="0,2,0,0" />
-                                    <TextBlock Text="{Binding Error}" Style="{StaticResource Caption}" Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
+                                    <TextBlock Text="{Binding Problem}" Style="{StaticResource Caption}" TextWrapping="Wrap" Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                     <ProgressBar Height="4" Maximum="100" Value="{Binding UsagePercent, Mode=OneWay}" />

@@ -162,20 +162,24 @@ func (m *Manager) connect(id string) error {
 		f   fs.Fs
 		err error
 	}
-	ch := make(chan result, 1)
-	go func() {
-		f, err := fs.NewFs(m.ctx, remote)
-		ch <- result{f, err}
-	}()
-	var f fs.Fs
-	var err error
-	select {
-	case r := <-ch:
-		f, err = r.f, r.err
-	case <-time.After(2 * time.Minute):
-		err = errors.New("connecting timed out")
-	case <-m.ctx.Done():
-		err = m.ctx.Err()
+	open := func() (fs.Fs, error) {
+		ch := make(chan result, 1)
+		go func() {
+			f, err := fs.NewFs(m.ctx, remote)
+			ch <- result{f, err}
+		}()
+		select {
+		case r := <-ch:
+			return r.f, r.err
+		case <-time.After(2 * time.Minute):
+			return nil, errors.New("connecting timed out")
+		case <-m.ctx.Done():
+			return nil, m.ctx.Err()
+		}
+	}
+	f, err := open()
+	if err != nil && a.cfg.Provider == ProviderDrive && strings.Contains(err.Error(), "unauthorized_client") {
+		f, err = m.repairDriveClient(id, open, f, err)
 	}
 	if errors.Is(err, fs.ErrorIsFile) {
 		err = fmt.Errorf("%s is a file in this account, not a folder", RootFolder)
@@ -397,6 +401,22 @@ func (m *Manager) ReauthAccount(id string, params map[string]string) error {
 		return errors.New("unknown account")
 	}
 	sec := section(id)
+	// keep the old sign-in so it can be restored if the new one does not work
+	old := map[string]string{}
+	for _, k := range m.storage.GetKeyList(sec) {
+		old[k], _ = m.storage.GetValue(sec, k)
+	}
+	restore := func() {
+		for _, k := range m.storage.GetKeyList(sec) {
+			if _, ok := old[k]; !ok {
+				m.storage.DeleteKey(sec, k)
+			}
+		}
+		for k, v := range old {
+			m.storage.SetValue(sec, k, v)
+		}
+		_ = m.storage.Save()
+	}
 	switch a.cfg.Provider {
 	case ProviderDrive:
 		if params["token"] == "" {
@@ -404,9 +424,16 @@ func (m *Manager) ReauthAccount(id string, params map[string]string) error {
 		}
 		m.storage.SetValue(sec, "token", params["token"])
 		m.storage.SetValue(sec, "scope", "drive")
+		// The token only works with the OAuth client that issued it: store
+		// exactly that client, and drop a previous custom client when the
+		// sign-in used the built-in one (otherwise token refresh fails with
+		// "unauthorized_client").
 		if params["client_id"] != "" {
 			m.storage.SetValue(sec, "client_id", params["client_id"])
 			m.storage.SetValue(sec, "client_secret", params["client_secret"])
+		} else {
+			m.storage.DeleteKey(sec, "client_id")
+			m.storage.DeleteKey(sec, "client_secret")
 		}
 	case ProviderTeraBox:
 		if !strings.Contains(params["cookie"], "ndus=") {
@@ -417,13 +444,43 @@ func (m *Manager) ReauthAccount(id string, params map[string]string) error {
 		return errors.New("this account cannot be signed in again")
 	}
 	if err := m.storage.Save(); err != nil {
+		restore()
 		return fmt.Errorf("saving credentials: %w", err)
 	}
 	if err := m.connect(id); err != nil {
+		restore()
+		_ = m.connect(id)
 		return err
 	}
 	m.probe(id)
 	return nil
+}
+
+// repairDriveClient handles a Google token that was issued to a different
+// OAuth client than the one stored with the account ("unauthorized_client",
+// e.g. after signing in again with the built-in client while a custom one
+// was stored). It retries without the stored custom client and keeps that
+// only if it works; otherwise the stored values are left as they were.
+func (m *Manager) repairDriveClient(id string, open func() (fs.Fs, error), f fs.Fs, err error) (fs.Fs, error) {
+	sec := section(id)
+	cid, ok := m.storage.GetValue(sec, "client_id")
+	if !ok || cid == "" {
+		return f, err
+	}
+	csec, _ := m.storage.GetValue(sec, "client_secret")
+	m.storage.DeleteKey(sec, "client_id")
+	m.storage.DeleteKey(sec, "client_secret")
+	f2, err2 := open()
+	if err2 != nil {
+		m.storage.SetValue(sec, "client_id", cid)
+		m.storage.SetValue(sec, "client_secret", csec)
+		return f, err
+	}
+	if serr := m.storage.Save(); serr != nil {
+		logf("account %s: saving repaired sign-in: %v", id, serr)
+	}
+	logf("account %s: the stored OAuth client did not issue this sign-in; using the client that did", id)
+	return f2, nil
 }
 
 // RenameAccount changes the display label.

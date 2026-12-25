@@ -75,6 +75,7 @@ type StatsSnapshot struct {
 	StoredBytes     int64              `json:"storedBytes"`  // bytes of AllCloud objects in the accounts
 	LogicalBytes    int64              `json:"logicalBytes"` // total size of the files on the drive
 	LatencyMs       map[string]float64 `json:"latencyMs"`
+	UploadProblem   string             `json:"uploadProblem,omitempty"` // why the account refuses uploads
 }
 
 // Stats returns a snapshot of the counters.
@@ -88,7 +89,7 @@ func (f *FS) Stats() StatsSnapshot {
 		DedupBlocks: s.DedupBlocks.Load(), DedupBytes: s.DedupBytes.Load(), ZeroBlocks: s.ZeroBlocks.Load(),
 		PackedBlocks: s.PackedBlocks.Load(), PendingUploads: s.PendingUploads.Load(),
 		CacheBytes: f.cache.bytes(), CacheHits: f.cache.hits.Load(), CacheMisses: f.cache.misses.Load(),
-		DirtyBytes: f.DirtyBytes(), LatencyMs: map[string]float64{},
+		DirtyBytes: f.DirtyBytes(), LatencyMs: map[string]float64{}, UploadProblem: f.UploadProblem(),
 	}
 	s.lmu.Lock()
 	for k, v := range s.lat {

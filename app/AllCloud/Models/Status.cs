@@ -46,6 +46,7 @@ public sealed class DriveStats
     [JsonPropertyName("files")] public long Files { get; set; }
     [JsonPropertyName("storedBytes")] public long StoredBytes { get; set; }
     [JsonPropertyName("logicalBytes")] public long LogicalBytes { get; set; }
+    [JsonPropertyName("uploadProblem")] public string? UploadProblem { get; set; }
 }
 
 public sealed class AccountStatus
@@ -87,6 +88,10 @@ public sealed class DriveStatus
     [JsonPropertyName("stats")] public DriveStats? Stats { get; set; }
 
     public bool IsMounted => Status == "mounted";
+    /// <summary>Error of the drive, or why its cloud account refuses uploads.</summary>
+    public string? Problem => !string.IsNullOrEmpty(Error) ? Error
+        : string.IsNullOrEmpty(Stats?.UploadProblem) ? null
+        : $"The cloud account refuses uploads, so new writes to this drive fail. Use \"Sign in again\" on Cloud accounts. ({Stats!.UploadProblem})";
     public string Title => $"{Name} ({Letter}:)";
     public string UsageText => Total > 0 ? $"{Format.Bytes(Free)} free of {Format.Bytes(Total)}" : "Capacity unknown";
     public double UsagePercent => Total > 0 ? 100.0 * Used / Total : 0;
