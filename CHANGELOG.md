@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.5 – 2026-12-25
+
+- Fixed: downloads and other writes to a drive hung forever ("Connecting…" in download managers) when the cloud account refused uploads. After 60 s of refusals (HTTP 401/403, expired sign-in) new writes and flushes now fail with an error instead of waiting; data already written stays in RAM and is uploaded as soon as the account accepts again. The drive card shows the reason. Network outages are still waited out without limit.
+- TeraBox: upload servers are now looked up the way the official clients do (`<region>-data.terabox.com`, then fallbacks); a server that refuses an upload (HTTP 403, wrong region) is skipped and the next one is tried. Precreate sends `file_limit_switch_v34` like the web client.
+- Security: TeraBox errors no longer include URL query strings, which carried the session's `jsToken` into the log. Errors now name the endpoint (host and path) instead.
+- Fixed: Google accounts failed with `unauthorized_client` after "Sign in again" when a custom OAuth client had been stored before. The account now stores exactly the client that issued the token, and accounts already in that state are repaired automatically when they connect. A failed re-sign-in restores the previous credentials.
+
 ## 0.1.4 – 2026-12-23
 
 - New: `X:\Cloud Files\<account>\` shows the files that are already in each cloud account (uploaded with the provider's website or other apps). They can be opened, copied, renamed, moved within the account, deleted and added; changes go straight to the account. Reads stream through a RAM-only cache, uploads stream directly to the cloud: nothing is written to local disks. AllCloud's own data folder stays hidden there.
